@@ -1,0 +1,28 @@
+# Render Static Site Blueprint — Kingdoms: The Age of Crowns (HTML5 / WebAssembly + PWA)
+# Deploy directly on https://dashboard.render.com -> New -> Blueprint
+services:
+  - type: web
+    name: kingdoms-the-age-of-crowns
+    runtime: static
+    buildCommand: "echo 'Using prebuilt Godot 4.5.1 GL Compatibility WebAssembly export in build/web'"
+    staticPublishPath: build/web
+    headers:
+      - path: /*
+        name: Cache-Control
+        value: public, max-age=3600
+      - path: /*.wasm
+        name: Content-Type
+        value: application/wasm
+      - path: /*.wasm
+        name: Cache-Control
+        value: public, max-age=86400
+      - path: /*.pck
+        name: Cache-Control
+        value: public, max-age=86400
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

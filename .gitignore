@@ -1,0 +1,10 @@
+# Godot cache & local builds
+godot_project/.godot/
+build/7King_Mega.exe
+build/7King_Mega.pck
+build/android/
+build/ios/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
