@@ -413,6 +413,8 @@ func _process(delta: float) -> void:
 	if not _camera or not sim:
 		return
 	_time_acc += delta
+	if _shader_mat:
+		_shader_mat.set_shader_parameter("time_sec", _time_acc)
 	var pan := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): pan.x -= 1.0
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): pan.x += 1.0
@@ -607,14 +609,15 @@ func _draw() -> void:
 	# CẤP 1 — WORLD VIEW: Thủ đô Người chơi + Tên 7 Đại lục (Chống đè chữ 100%!)
 	# ==========================================================================
 	if lod == "WORLD":
-		# 1. Đặt Thủ đô Người chơi trước để giữ vị trí ưu tiên cao nhất
+		# 1. Đặt Thủ đô Người chơi trước để giữ vị trí ưu tiên cao nhất (kèm vòng sáng thở nhẹ!)
 		if pk >= 0 and pk < sim.kingdoms.size():
 			var pcap := int(sim.kingdoms[pk]["capital_idx"])
 			var ppos := _prov_world_pos(pcap)
 			var cr_ic: Texture2D = _icons.get("loc_capital", null)
 			var sz := 34.0 * inv_z
+			var breath := 1.0 + 0.07 * sin(_time_acc * 3.0)
 			draw_circle(ppos, sz * 0.62, Color(0.06, 0.05, 0.08, 0.72))
-			draw_arc(ppos, sz * 0.68, 0, TAU, 28, Color("#F2D06B"), 3.0 * inv_z, true)
+			draw_arc(ppos, sz * 0.72 * breath, 0, TAU, 28, Color("#F2D06B"), 3.0 * inv_z, true)
 			if cr_ic:
 				draw_texture_rect(cr_ic, Rect2(ppos.x - sz * 0.48, ppos.y - sz * 0.48, sz * 0.96, sz * 0.96), false)
 			var pnm := String(sim.kingdoms[pk]["title"]).to_upper()
@@ -624,6 +627,21 @@ func _draw() -> void:
 			_draw_map_label(tfont, ptpos, pnm, pfsz, Color("#FFE875"), inv_z, 2.2)
 			var pad := 14.0 * inv_z
 			placed_rects.append(Rect2(ppos.x - maxf(sz, ptw * 0.5) - pad, ppos.y - sz * 0.75 - pad, maxf(sz * 2.0, ptw) + pad * 2.0, sz * 1.95 + float(pfsz) + pad * 2.0))
+
+		# 1b. Tên các Đại Dương & Vùng Biển cổ điển (EU5 / Project Caesar Maritime Cartography)
+		var sfont: Font = _serif_font if _serif_font else tfont
+		var seas := [
+			["B Ắ C   B Ă N G   H Ả I", Vector2(0.14, 0.14)],
+			["Đ Ô N G   H Ả I   C Ổ", Vector2(0.88, 0.16)],
+			["T Â Y   D Ư Ơ N G", Vector2(0.06, 0.55)],
+			["N A M   H Ả I   B Í C H   T H Ủ Y", Vector2(0.50, 0.93)],
+			["V Ị N H   H O À N G   K I M", Vector2(0.91, 0.86)],
+		]
+		for sea in seas:
+			var spos := Vector2(float(sea[1].x) * _world_w(), float(sea[1].y) * _world_h())
+			var sfsz := int(clampf(round(15.0 * inv_z), 13, 180))
+			var stw := sfont.get_string_size(String(sea[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz).x
+			draw_string(sfont, spos + Vector2(-stw * 0.5, 0.0), String(sea[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz, Color(0.58, 0.75, 0.88, 0.38))
 
 		# 2. Tên 7 Đại lục — tự động dịch lên/xuống nếu chạm vào Vương miện Thủ đô!
 		for c in sim.continents:
@@ -746,22 +764,22 @@ func _draw() -> void:
 			draw_string(pfont, Vector2(-ptw * 0.5 + 0.8, ty_off + 0.8), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(0.98, 0.94, 0.82, 0.20))
 			draw_string(pfont, Vector2(-ptw * 0.5, ty_off), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(0.05, 0.045, 0.035, 0.78))
 
-			# Thẻ công trình thu nhỏ đóng khung (như ảnh mẫu — chỉ hiện ở tỉnh có công trình / thủ đô / pháo đài khi zoom gần!)
-			var has_b := (sim.prov_fort[pid] > 0 or sim.prov_market[pid] > 0 or sim.prov_farm[pid] > 0)
-			if has_b and (lod == "DETAILED" or lod == "CLOSEUP" or (lod == "PROVINCE" and (sim.prov_fort[pid] > 0 or sim.prov_market[pid] > 0))):
+			# v3.0: Dọn sạch nhiễu thẻ [1] trên bản đồ! Chỉ hiện Pháo đài lớn (Cấp >= 2) ở dưới chữ hoặc tất cả khi zoom cực sát (CLOSEUP)!
+			var show_card := (lod == "CLOSEUP" and (sim.prov_fort[pid] > 0 or sim.prov_market[pid] > 0 or sim.prov_farm[pid] > 0)) or (sim.prov_fort[pid] >= 2 and not is_cap)
+			if show_card:
 				var b_ic_key := "loc_fortress" if sim.prov_fort[pid] > 0 else ("loc_trade" if sim.prov_market[pid] > 0 else "loc_farm")
 				var b_lvl := sim.prov_fort[pid] + sim.prov_market[pid] + sim.prov_farm[pid]
 				var tex: Texture2D = _icons.get(b_ic_key, null)
 				if tex:
 					draw_set_transform(pos, 0.0, Vector2(inv_z, inv_z))
-					var cw := 30.0 if lod == "PROVINCE" else 36.0
-					var ch := 20.0 if lod == "PROVINCE" else 24.0
-					var cy := (-46.0 if is_cap else -22.0)
+					var cw := 28.0
+					var ch := 18.0
+					var cy := 10.0
 					var cr := Rect2(-cw * 0.5, cy, cw, ch)
-					draw_rect(cr, Color(0.07, 0.065, 0.08, 0.92), true)
-					draw_rect(cr, Color(0.76, 0.64, 0.42, 0.85), false, 1.2)
-					draw_texture_rect(tex, Rect2(-cw * 0.5 + 3.0, cy + 2.0, ch - 4.0, ch - 4.0), false)
-					draw_string(bfont, Vector2(-cw * 0.5 + ch + 1.0, cy + ch - 5.0), "%d" % b_lvl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10 if lod == "PROVINCE" else 11, Color("#f2d06b"))
+					draw_rect(cr, Color(0.07, 0.065, 0.08, 0.88), true)
+					draw_rect(cr, Color(0.76, 0.64, 0.42, 0.78), false, 1.1)
+					draw_texture_rect(tex, Rect2(-cw * 0.5 + 2.5, cy + 2.0, ch - 4.0, ch - 4.0), false)
+					draw_string(bfont, Vector2(-cw * 0.5 + ch + 1.0, cy + ch - 4.5), "%d" % b_lvl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#f2d06b"))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 3. ĐẠO QUÂN, MŨI TÊN HÀNH QUÂN A*, VÂY THÀNH & GIAO TRANH

@@ -59,8 +59,8 @@ void fragment() {
 
 	vec3 col;
 	if (pid <= 0) {
-		// AoH3 Deep Dark Maritime Ocean + subtle shallow-water coastal halo
-		vec3 deep_sea = mix(vec3(0.042, 0.075, 0.125), relief * vec3(0.45, 0.58, 0.74), 0.32);
+		// AoH3 Deep Dark Maritime Ocean + Animated Wave Ripples & Soft Coastal Foam
+		vec3 deep_sea = mix(vec3(0.038, 0.068, 0.118), relief * vec3(0.42, 0.56, 0.72), 0.30);
 		float coast_step = clamp(2.8 / max(zoom_level, 0.15), 3.0, 14.0);
 		vec2 cstep = (1.0 / map_tex_size) * coast_step;
 		float near_land = 0.0;
@@ -68,20 +68,28 @@ void fragment() {
 		if (decode_pid(uv + vec2(cstep.x, 0.0)) > 0) near_land += 0.25;
 		if (decode_pid(uv - vec2(0.0, cstep.y)) > 0) near_land += 0.25;
 		if (decode_pid(uv + vec2(0.0, cstep.y)) > 0) near_land += 0.25;
-		vec3 shallow_sea = vec3(0.095, 0.175, 0.245);
-		vec3 clean_sea = mix(deep_sea, shallow_sea, clamp(near_land * 0.70, 0.0, 0.58));
+		float wave = sin(uv.x * 260.0 + time_sec * 0.65) * cos(uv.y * 190.0 - time_sec * 0.45);
+		vec3 shallow_sea = vec3(0.095, 0.185, 0.265) + vec3(0.015, 0.025, 0.03) * wave;
+		vec3 clean_sea = mix(deep_sea + vec3(0.008, 0.012, 0.018) * wave, shallow_sea, clamp(near_land * 0.72, 0.0, 0.62));
+		// Subtle coastal shoreline foam shimmer
+		if (near_land >= 0.25) {
+			float foam = smoothstep(0.55, 0.95, sin((uv.x + uv.y) * 900.0 + time_sec * 1.6) * 0.5 + 0.5);
+			clean_sea = mix(clean_sea, vec3(0.42, 0.56, 0.66), foam * 0.14 * near_land);
+		}
 		col = layer_geography ? clean_sea : vec3(0.045, 0.08, 0.13);
 	} else {
-		// 1. Vivid 3D Topographical Relief Lighting (sharp mountain ridges, hills, valleys, micro-texture)
-		vec3 nrm = normalize(vec3((nd.r * 2.0 - 1.0) * 1.45, (nd.g * 2.0 - 1.0) * 1.45, 0.52));
+		// 1. Vivid 3D Topographical Relief Lighting (chiseled ridges, canopy bump, smooth biome shading)
+		vec3 nrm = normalize(vec3((nd.r * 2.0 - 1.0) * 1.55, (nd.g * 2.0 - 1.0) * 1.55, 0.48));
 		float sun = clamp(dot(nrm, normalize(vec3(-0.62, -0.52, 0.58))), 0.0, 1.0);
-		float slope_shade = 0.62 + sun * 0.66;
-		// Subtle procedural cartographic paper/terrain grain for close-up richness
-		float micro = fract(sin(dot(floor(uv * map_tex_size * 1.5), vec2(12.9898, 78.233))) * 43758.5453);
-		float grain = mix(0.96, 1.04, micro);
-		// Contrast-enhanced terrain relief so forests, mountains, highlands & deserts stay crisp
-		vec3 relief_boost = clamp((relief - 0.5) * 1.32 + 0.5, 0.08, 0.96);
-		vec3 base_land = layer_terrain ? (relief_boost * slope_shade * grain) : vec3(0.55, 0.53, 0.48);
+		float slope_shade = 0.58 + sun * 0.72;
+		// Procedural chiseled ridge & forest canopy micro-relief
+		vec2 gp = uv * map_tex_size * 0.35;
+		float ridge = 1.0 - abs(sin(gp.x * 0.22 + sin(gp.y * 0.18)) * cos(gp.y * 0.25 - cos(gp.x * 0.15)));
+		float micro_shade = mix(0.92, 1.08, ridge);
+		// Soften harsh biome transitions while preserving deep geological relief
+		vec3 relief_soft = mix(relief, vec3(dot(relief, vec3(0.30, 0.59, 0.11))), 0.22);
+		vec3 relief_boost = clamp((relief_soft - 0.5) * 1.28 + 0.5, 0.10, 0.94);
+		vec3 base_land = layer_terrain ? (relief_boost * slope_shade * micro_shade) : vec3(0.55, 0.53, 0.48);
 
 		vec2 luv = pid_to_lut_uv(pid);
 		vec3 pcol = texture(province_color_lut, luv).rgb;

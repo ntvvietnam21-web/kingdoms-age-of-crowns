@@ -42,8 +42,9 @@ var font_offset := 0
 var high_contrast := false
 var card_pinned := false
 var _card_history: Array[String] = []
-var _nav_collapsed := false
+var _nav_collapsed := true # v3.0: Mặc định dải icon dọc 58px để Bản đồ chiếm >90% màn hình (kiểu AoH3/EU4)!
 var _open_nav_group := ""
+var _ornate_tex_cache: Dictionary = {}
 var _nav_panel: PanelContainer
 var _nav_vb: VBoxContainer
 var scale_btn: Button
@@ -276,6 +277,51 @@ func _get_terrain_banner(terrain_idx: int) -> Texture2D:
 		4: return _terrains.get("tundra", null) as Texture2D
 		_: return _terrains.get("desert", null) as Texture2D
 
+func _make_ornate_frame_tex(bg: Color, border: Color) -> ImageTexture:
+	var key := "%s_%s" % [bg.to_html(true), border.to_html(true)]
+	if _ornate_tex_cache.has(key):
+		return _ornate_tex_cache[key] as ImageTexture
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var gold_hi := border.lightened(0.28)
+	var gold_dim := border.darkened(0.35)
+	for y in range(sz):
+		var grad := 1.0 - (float(y) / float(sz)) * 0.14
+		var fill := Color(bg.r * grad, bg.g * grad, bg.b * grad, bg.a)
+		for x in range(sz):
+			var d := mini(mini(x, sz - 1 - x), mini(y, sz - 1 - y))
+			var col := fill
+			# Outer dark bevel + double brushed gold hairline + ornate filigree corner brackets!
+			if d == 0:
+				col = Color(0.03, 0.025, 0.04, bg.a)
+			elif d == 1:
+				col = border
+			elif d == 2:
+				col = gold_dim
+			elif d == 4:
+				col = Color(border.r, border.g, border.b, border.a * 0.25)
+			# Ornate chiseled gold corner accents (10x10 corners)
+			var cx := mini(x, sz - 1 - x)
+			var cy := mini(y, sz - 1 - y)
+			if cx <= 9 and cy <= 9:
+				if (cx <= 2 and cy <= 9) or (cy <= 2 and cx <= 9):
+					col = gold_hi if (cx == 1 or cy == 1) else border
+				elif cx == 4 and cy == 4:
+					col = gold_hi
+			img.set_pixel(x, y, col)
+	var tex := ImageTexture.create_from_image(img)
+	_ornate_tex_cache[key] = tex
+	return tex
+
+func _ornate_box(bg: Color, border: Color, pad_h: int = 12, pad_v: int = 8) -> StyleBoxTexture:
+	var st := StyleBoxTexture.new()
+	st.texture = _make_ornate_frame_tex(bg, border)
+	st.texture_margin_left = 12; st.texture_margin_right = 12
+	st.texture_margin_top = 12; st.texture_margin_bottom = 12
+	st.content_margin_left = pad_h; st.content_margin_right = pad_h
+	st.content_margin_top = pad_v; st.content_margin_bottom = pad_v
+	return st
+
 func _box(bg: Color, border: Color, bw: int = 1, r: int = 6) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
@@ -346,10 +392,7 @@ func _build_ui() -> void:
 	res_panel = PanelContainer.new()
 	res_panel.offset_left = 82; res_panel.offset_top = 10
 	res_panel.z_index = 10
-	var rst := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 7)
-	rst.content_margin_left = 12; rst.content_margin_right = 12
-	rst.content_margin_top = 5; rst.content_margin_bottom = 5
-	res_panel.add_theme_stylebox_override("panel", rst)
+	res_panel.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 12, 5))
 	root.add_child(res_panel)
 
 	res_hb = HBoxContainer.new()
@@ -393,7 +436,7 @@ func _build_ui() -> void:
 
 	# Hàng huy hiệu Chiến tranh đang diễn ra ngay dưới thanh tài nguyên
 	war_strip = HBoxContainer.new()
-	war_strip.offset_left = 248; war_strip.offset_top = 72
+	war_strip.offset_left = 82; war_strip.offset_top = 72
 	war_strip.z_index = 10
 	war_strip.add_theme_constant_override("separation", 8)
 	root.add_child(war_strip)
@@ -403,12 +446,9 @@ func _build_ui() -> void:
 	# ==========================================================================
 	_nav_panel = PanelContainer.new()
 	_nav_panel.offset_left = 10; _nav_panel.offset_top = 88
-	_nav_panel.offset_right = 232
+	_nav_panel.offset_right = 58 if _nav_collapsed else 232
 	_nav_panel.z_index = 12
-	var nav_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 8)
-	nav_st.content_margin_left = 8; nav_st.content_margin_right = 8
-	nav_st.content_margin_top = 8; nav_st.content_margin_bottom = 8
-	_nav_panel.add_theme_stylebox_override("panel", nav_st)
+	_nav_panel.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 7, 7))
 	root.add_child(_nav_panel)
 
 	_nav_vb = VBoxContainer.new()
@@ -425,10 +465,7 @@ func _build_ui() -> void:
 	left_card.offset_top = 68
 	left_card.anchor_bottom = 1.0; left_card.offset_bottom = -64
 	left_card.z_index = 40
-	var lcst := _box(UI_BG_CARD, UI_BORDER_HOVER, 2, 8)
-	lcst.content_margin_left = 14; lcst.content_margin_right = 14
-	lcst.content_margin_top = 12; lcst.content_margin_bottom = 12
-	left_card.add_theme_stylebox_override("panel", lcst)
+	left_card.add_theme_stylebox_override("panel", _ornate_box(UI_BG_CARD, UI_BORDER_HOVER, 14, 12))
 	left_card.visible = false
 	root.add_child(left_card)
 
@@ -485,10 +522,7 @@ func _build_ui() -> void:
 	clk_panel.offset_left = -590; clk_panel.offset_right = -10
 	clk_panel.offset_top = 10; clk_panel.offset_bottom = 60
 	clk_panel.z_index = 10
-	var clk_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 7)
-	clk_st.content_margin_left = 10; clk_st.content_margin_right = 10
-	clk_st.content_margin_top = 4; clk_st.content_margin_bottom = 4
-	clk_panel.add_theme_stylebox_override("panel", clk_st)
+	clk_panel.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 10, 4))
 	root.add_child(clk_panel)
 
 	var chb := HBoxContainer.new()
@@ -571,7 +605,7 @@ func _build_ui() -> void:
 	_sbtn(sfx_btn, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER)
 	sfx_btn.pressed.connect(func():
 		if sfx_sys:
-			sfx_sys.muted = not sfx_sys.muted
+			sfx_sys.set_muted(not sfx_sys.muted)
 			sfx_btn.text = "🔇" if sfx_sys.muted else "🔊"
 	)
 	chb.add_child(sfx_btn)
@@ -587,20 +621,14 @@ func _build_ui() -> void:
 	outliner_panel = outliner_stack
 
 	army_outliner_panel = PanelContainer.new()
-	var a_out_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 8)
-	a_out_st.content_margin_left = 10; a_out_st.content_margin_right = 10
-	a_out_st.content_margin_top = 8; a_out_st.content_margin_bottom = 8
-	army_outliner_panel.add_theme_stylebox_override("panel", a_out_st)
+	army_outliner_panel.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 10, 8))
 	outliner_stack.add_child(army_outliner_panel)
 	army_outliner_box = VBoxContainer.new()
 	army_outliner_box.add_theme_constant_override("separation", 6)
 	army_outliner_panel.add_child(army_outliner_box)
 
 	mission_outliner_panel = PanelContainer.new()
-	var m_out_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 8)
-	m_out_st.content_margin_left = 10; m_out_st.content_margin_right = 10
-	m_out_st.content_margin_top = 8; m_out_st.content_margin_bottom = 8
-	mission_outliner_panel.add_theme_stylebox_override("panel", m_out_st)
+	mission_outliner_panel.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 10, 8))
 	outliner_stack.add_child(mission_outliner_panel)
 	mission_outliner_box = VBoxContainer.new()
 	mission_outliner_box.add_theme_constant_override("separation", 6)
@@ -685,10 +713,7 @@ func _build_ui() -> void:
 
 	# Unified Dock Container (Zoom +, Zoom -, Capital, World, Map Mode, Minimap)
 	br_dock = PanelContainer.new()
-	var dock_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 8)
-	dock_st.content_margin_left = 6; dock_st.content_margin_right = 6
-	dock_st.content_margin_top = 4; dock_st.content_margin_bottom = 4
-	br_dock.add_theme_stylebox_override("panel", dock_st)
+	br_dock.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 7, 4))
 	br_hb.add_child(br_dock)
 
 	var dock_hb := HBoxContainer.new()
@@ -913,10 +938,7 @@ func _build_ui() -> void:
 	council_bar_panel.offset_left = -228; council_bar_panel.offset_right = 228
 	council_bar_panel.offset_top = -74; council_bar_panel.offset_bottom = -10
 	council_bar_panel.z_index = 14
-	var cb_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 8)
-	cb_st.content_margin_left = 8; cb_st.content_margin_right = 8
-	cb_st.content_margin_top = 5; cb_st.content_margin_bottom = 5
-	council_bar_panel.add_theme_stylebox_override("panel", cb_st)
+	council_bar_panel.add_theme_stylebox_override("panel", _ornate_box(UI_BG_PANEL, UI_BORDER_STRONG, 8, 5))
 	root.add_child(council_bar_panel)
 	council_bar_hb = HBoxContainer.new()
 	council_bar_hb.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -957,10 +979,7 @@ func _build_ui() -> void:
 	modal_overlay.add_child(mc)
 	modal_box = PanelContainer.new()
 	modal_box.custom_minimum_size = Vector2(560, 0)
-	var mst := _box(Color(0.09, 0.085, 0.12, 0.98), Color("#e5be62"), 2, 10)
-	mst.content_margin_left = 18; mst.content_margin_right = 18
-	mst.content_margin_top = 16; mst.content_margin_bottom = 16
-	modal_box.add_theme_stylebox_override("panel", mst)
+	modal_box.add_theme_stylebox_override("panel", _ornate_box(Color(0.085, 0.08, 0.115, 0.98), UI_BORDER_HOVER, 18, 16))
 	mc.add_child(modal_box)
 	modal_vb = VBoxContainer.new()
 	modal_vb.add_theme_constant_override("separation", 10)
