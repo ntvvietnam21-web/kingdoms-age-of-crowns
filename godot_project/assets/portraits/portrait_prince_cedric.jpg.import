@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://vqtkiw1abo6a"
-path="res://.godot/imported/oil_chancellor_court.jpg-1f2947d29b4e2a5168e537d28ae9fc3f.ctex"
+uid="uid://nxo3wg5ijd3b"
+path="res://.godot/imported/portrait_prince_cedric.jpg-e9c2cbf63e6ebd162334e4b69087439f.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/portraits/oil_chancellor_court.jpg"
-dest_files=["res://.godot/imported/oil_chancellor_court.jpg-1f2947d29b4e2a5168e537d28ae9fc3f.ctex"]
+source_file="res://assets/portraits/portrait_prince_cedric.jpg"
+dest_files=["res://.godot/imported/portrait_prince_cedric.jpg-e9c2cbf63e6ebd162334e4b69087439f.ctex"]
 
 [params]
 

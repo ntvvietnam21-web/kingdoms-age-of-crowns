@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://va5ce6knqy7m"
-path="res://.godot/imported/oil_king_east.jpg-ea7764fd7f2711139d737e8aabf35ba3.ctex"
+uid="uid://cyvjkivb667ox"
+path="res://.godot/imported/portrait_queen_elara.jpg-67735b49daff6b140e091e2bd48e77c6.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/portraits/oil_king_east.jpg"
-dest_files=["res://.godot/imported/oil_king_east.jpg-ea7764fd7f2711139d737e8aabf35ba3.ctex"]
+source_file="res://assets/portraits/portrait_queen_elara.jpg"
+dest_files=["res://.godot/imported/portrait_queen_elara.jpg-67735b49daff6b140e091e2bd48e77c6.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://3bnpjpjg8158"
-path="res://.godot/imported/oil_queen_noble.jpg-a4c0b08d60459ae0b27d4887498a2097.ctex"
+uid="uid://dkqi5ahn3wpnj"
+path="res://.godot/imported/portrait_chancellor_vance.jpg-29be3eaca1bf4d7e98ede2f018c5b7c1.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/portraits/oil_queen_noble.jpg"
-dest_files=["res://.godot/imported/oil_queen_noble.jpg-a4c0b08d60459ae0b27d4887498a2097.ctex"]
+source_file="res://assets/portraits/portrait_chancellor_vance.jpg"
+dest_files=["res://.godot/imported/portrait_chancellor_vance.jpg-29be3eaca1bf4d7e98ede2f018c5b7c1.ctex"]
 
 [params]
 

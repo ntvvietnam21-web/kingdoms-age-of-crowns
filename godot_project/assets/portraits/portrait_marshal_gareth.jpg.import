@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cahy20f31te43"
-path="res://.godot/imported/oil_spy_scholar.jpg-2353d051e1b18a2dd25f1a5be133224f.ctex"
+uid="uid://bcgwx0ai7im1p"
+path="res://.godot/imported/portrait_marshal_gareth.jpg-138d80f821ec2be3611ebaece217f343.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/portraits/oil_spy_scholar.jpg"
-dest_files=["res://.godot/imported/oil_spy_scholar.jpg-2353d051e1b18a2dd25f1a5be133224f.ctex"]
+source_file="res://assets/portraits/portrait_marshal_gareth.jpg"
+dest_files=["res://.godot/imported/portrait_marshal_gareth.jpg-138d80f821ec2be3611ebaece217f343.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bd2l4etd52ops"
-path="res://.godot/imported/oil_general_armor.jpg-e806a7817ac0fc669316e19b9431acc7.ctex"
+uid="uid://d2048jx8pmc8s"
+path="res://.godot/imported/portrait_king_aldric.jpg-4dc2c09f796e4c4574084186508740d2.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/portraits/oil_general_armor.jpg"
-dest_files=["res://.godot/imported/oil_general_armor.jpg-e806a7817ac0fc669316e19b9431acc7.ctex"]
+source_file="res://assets/portraits/portrait_king_aldric.jpg"
+dest_files=["res://.godot/imported/portrait_king_aldric.jpg-4dc2c09f796e4c4574084186508740d2.ctex"]
 
 [params]
 
