@@ -72,10 +72,16 @@ void fragment() {
 		vec3 clean_sea = mix(deep_sea, shallow_sea, clamp(near_land * 0.70, 0.0, 0.58));
 		col = layer_geography ? clean_sea : vec3(0.045, 0.08, 0.13);
 	} else {
-		// Rich Painted 3D Relief Lighting (CK3-style depth)
-		vec3 nrm = normalize(vec3(nd.r * 2.0 - 1.0, nd.g * 2.0 - 1.0, 0.68));
-		float sun = clamp(dot(nrm, normalize(vec3(-0.55, -0.55, 0.62))), 0.0, 1.0);
-		vec3 base_land = layer_terrain ? relief * (0.84 + sun * 0.28) : vec3(0.60, 0.58, 0.52);
+		// 1. Vivid 3D Topographical Relief Lighting (sharp mountain ridges, hills, valleys, micro-texture)
+		vec3 nrm = normalize(vec3((nd.r * 2.0 - 1.0) * 1.45, (nd.g * 2.0 - 1.0) * 1.45, 0.52));
+		float sun = clamp(dot(nrm, normalize(vec3(-0.62, -0.52, 0.58))), 0.0, 1.0);
+		float slope_shade = 0.62 + sun * 0.66;
+		// Subtle procedural cartographic paper/terrain grain for close-up richness
+		float micro = fract(sin(dot(floor(uv * map_tex_size * 1.5), vec2(12.9898, 78.233))) * 43758.5453);
+		float grain = mix(0.96, 1.04, micro);
+		// Contrast-enhanced terrain relief so forests, mountains, highlands & deserts stay crisp
+		vec3 relief_boost = clamp((relief - 0.5) * 1.32 + 0.5, 0.08, 0.96);
+		vec3 base_land = layer_terrain ? (relief_boost * slope_shade * grain) : vec3(0.55, 0.53, 0.48);
 
 		vec2 luv = pid_to_lut_uv(pid);
 		vec3 pcol = texture(province_color_lut, luv).rgb;
@@ -83,7 +89,7 @@ void fragment() {
 		int owner_id = int(round(ostate.r * 255.0)) + int(round(ostate.g * 255.0)) * 256;
 		float status_flag = ostate.b;
 
-		// Dual-tier adaptive pixel steps: thin internal province borders vs thick national borders
+		// Dual-tier adaptive pixel steps: thin dotted internal borders vs thick solid national borders
 		float step_px = clamp(0.62 / max(zoom_level, 0.15), 0.85, 3.2);
 		vec2 px_step = (1.0 / map_tex_size) * step_px;
 		int p_l = decode_pid(uv - vec2(px_step.x, 0.0));
@@ -94,8 +100,8 @@ void fragment() {
 		bool is_prov_edge = (p_l != pid) || (p_r != pid) || (p_u != pid) || (p_d != pid);
 		bool is_coast_edge = (p_l <= 0) || (p_r <= 0) || (p_u <= 0) || (p_d <= 0);
 
-		// Thicker national border sampling (1.65x step) for crisp country silhouettes
-		vec2 nat_step = px_step * 1.65;
+		// Thicker national border sampling (1.70x step) for crisp country silhouettes
+		vec2 nat_step = px_step * 1.70;
 		int nl = decode_pid(uv - vec2(nat_step.x, 0.0));
 		int nr = decode_pid(uv + vec2(nat_step.x, 0.0));
 		int nu = decode_pid(uv - vec2(0.0, nat_step.y));
@@ -107,8 +113,8 @@ void fragment() {
 			(nd_p > 0 && decode_owner(nd_p) != owner_id);
 		bool is_sovereign_edge = is_nat_edge || is_coast_edge;
 
-		// Inner-glow ribbon for national & player borders
-		float glow_px = clamp(2.4 / max(zoom_level, 0.15), 3.0, 13.0);
+		// Inner-bevel ribbon inside national borders (AoH3/EU4 depth)
+		float glow_px = clamp(2.8 / max(zoom_level, 0.15), 3.4, 14.0);
 		vec2 gstep = (1.0 / map_tex_size) * glow_px;
 		bool near_nat = is_sovereign_edge ||
 			(decode_owner(decode_pid(uv - vec2(gstep.x, 0.0))) != owner_id) ||
@@ -116,20 +122,24 @@ void fragment() {
 			(decode_owner(decode_pid(uv - vec2(0.0, gstep.y))) != owner_id) ||
 			(decode_owner(decode_pid(uv + vec2(0.0, gstep.y))) != owner_id);
 
-		// 1. Unified Cohesive Political Color (Base Hue per Nation, gentle terrain shading)
+		// 2. Zoom-Adaptive Multiply Political Wash (Stronger at World View, Translucent over 3D Relief when Zoomed In!)
 		col = base_land;
 		if (layer_political) {
-			float lum = dot(base_land, vec3(0.30, 0.59, 0.11));
-			vec3 flat_pol = pcol * (0.78 + 0.30 * lum);
-			float blend = clamp(tint_strength + (near_nat ? 0.18 : 0.0), 0.0, 0.94);
-			col = mix(base_land, flat_pol, blend);
-			// Subtle darker inner-glow ribbon inside national borders (EU4/CK3 depth)
+			float lum = clamp(dot(base_land, vec3(0.30, 0.59, 0.11)), 0.12, 1.15);
+			// Multiply-style political wash preserves mountain ridges, valleys & forests right through the nation's color!
+			vec3 mul_pol = pcol * (0.42 + 0.92 * lum) * mix(vec3(1.0), base_land / max(lum, 0.15), 0.38);
+			float zoom_t = smoothstep(0.22, 1.35, zoom_level);
+			float dynamic_tint = mix(tint_strength + 0.08, tint_strength * 0.72, zoom_t);
+			float blend = clamp(dynamic_tint + (near_nat ? 0.14 : 0.0), 0.0, 0.90);
+			col = mix(base_land, mul_pol, blend);
+			// Darker inner-bevel shadow along national borders
 			if (near_nat && !is_sovereign_edge) {
-				col = mix(col, pcol * 0.62, 0.24);
+				col = mix(col, pcol * 0.48, 0.30);
 			}
 
-			if (layer_geography && river_mask > 0.18 && zoom_level >= 0.22) {
-				col = mix(col, vec3(0.18, 0.44, 0.62), river_mask * 0.55);
+			// Crisp deep-blue rivers always clearly visible through political color when zoomed in
+			if (layer_geography && river_mask > 0.14 && zoom_level >= 0.22) {
+				col = mix(col, vec3(0.08, 0.24, 0.38), clamp(river_mask * 0.82, 0.0, 0.85));
 			}
 			// Occupied / Battle / Revolt diagonal hatching
 			if (status_flag > 0.40) {
@@ -139,41 +149,42 @@ void fragment() {
 			}
 		}
 
-		// 2. Internal Province Borders: Hidden in World View (<0.24), Thin & Muted when zoomed in
+		// 3. Internal Province Borders: Delicate Dotted/Dashed Line (AoH3 Reference Style!)
 		if (layer_prov_borders && is_prov_edge && !is_nat_edge && !is_coast_edge && zoom_level >= 0.24) {
-			float p_fade = mix(0.14, 0.28, smoothstep(0.24, 0.95, zoom_level));
-			col = mix(col, vec3(0.07, 0.06, 0.05), p_fade);
+			float dash_freq = 0.26 * clamp(zoom_level, 0.25, 2.5);
+			float dash_pat = step(0.42, fract((uv.x * map_tex_size.x + uv.y * map_tex_size.y) * dash_freq));
+			float p_fade = mix(0.22, 0.42, smoothstep(0.24, 1.0, zoom_level)) * dash_pat;
+			col = mix(col, vec3(0.06, 0.05, 0.04), p_fade);
 		}
 
-		// 3. National Borders + Coastline Contour + ALWAYS-VISIBLE PLAYER KINGDOM BORDER
+		// 4. Solid Thick Dark National Borders + Coastline Contour + Player Gold Border
 		bool is_player_k = (player_kingdom_id >= 0 && owner_id == player_kingdom_id);
 		if (layer_nat_borders && is_nat_edge) {
-			col = mix(col, vec3(0.04, 0.03, 0.025), 0.88);
+			col = mix(col, vec3(0.03, 0.025, 0.02), 0.90);
 		} else if (layer_geography && is_coast_edge) {
-			col = mix(col, vec3(0.08, 0.14, 0.18), 0.62);
+			col = mix(col, vec3(0.05, 0.09, 0.12), 0.72);
 		}
 		if (is_player_k) {
-			// Luminous Royal Gold outer-glow border around player's ENTIRE empire!
 			if (is_sovereign_edge) {
-				col = vec3(1.0, 0.91, 0.38);
+				col = vec3(0.95, 0.84, 0.36);
 			} else if (near_nat) {
-				col = mix(col, vec3(1.0, 0.93, 0.48), 0.36);
+				col = mix(col, vec3(0.95, 0.86, 0.42), 0.28);
 			}
 		}
 
-		// 4. Selected Foreign Kingdom & Selected/Hovered Province Highlight
+		// 5. Crisp Luminous Selection & Hover Outline (ÖDEMİŞ Reference Style!)
 		if (layer_selection) {
 			if (selected_owner_id >= 0 && owner_id == selected_owner_id && !is_player_k) {
 				if (is_sovereign_edge) {
-					col = vec3(0.96, 0.96, 0.98);
+					col = vec3(0.94, 0.94, 0.96);
 				} else if (near_nat) {
-					col = mix(col, vec3(0.95, 0.95, 1.0), 0.16);
+					col = mix(col, vec3(0.95, 0.95, 1.0), 0.14);
 				}
 			}
 			if (pid == selected_pid) {
-				col = mix(col, vec3(1.0, 0.92, 0.55), is_prov_edge ? 0.92 : 0.22);
+				col = mix(col, vec3(0.98, 0.94, 0.72), is_prov_edge ? 0.95 : 0.22);
 			} else if (pid == hovered_pid) {
-				col = mix(col, vec3(0.98, 0.96, 0.88), is_prov_edge ? 0.55 : 0.12);
+				col = mix(col, vec3(0.96, 0.96, 0.92), is_prov_edge ? 0.82 : 0.14);
 			}
 		}
 	}

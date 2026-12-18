@@ -86,6 +86,7 @@ var _color_lut_tex: ImageTexture
 var _owner_lut_tex: ImageTexture
 var _title_font: Font
 var _body_font: Font
+var _serif_font: Font
 var _icons: Dictionary = {}
 
 var _camera: Camera2D
@@ -132,6 +133,7 @@ func setup(mega_sim: MegaSim) -> void:
 	sim = mega_sim
 	_title_font = load("res://assets/fonts/BeVietnamPro-Bold.ttf") if ResourceLoader.exists("res://assets/fonts/BeVietnamPro-Bold.ttf") else load("res://assets/fonts/CormorantGaramond-Bold.ttf")
 	_body_font = load("res://assets/fonts/BeVietnamPro-Regular.ttf") if ResourceLoader.exists("res://assets/fonts/BeVietnamPro-Regular.ttf") else load("res://assets/fonts/Lora-Variable.ttf")
+	_serif_font = load("res://assets/fonts/CormorantGaramond-Bold.ttf") if ResourceLoader.exists("res://assets/fonts/CormorantGaramond-Bold.ttf") else _title_font
 	for nm in ["res_military", "res_gold", "res_food", "res_iron", "ui_crown", "loc_capital", "loc_major_city", "loc_castle", "loc_fortress", "loc_port", "loc_mine", "loc_farm", "loc_trade"]:
 		var p := "res://assets/icons/%s.png" % nm
 		if ResourceLoader.exists(p):
@@ -558,6 +560,19 @@ func _zoom_at(screen_pos: Vector2, dz: float) -> void:
 	_target_pos += offset * (1.0 / old_z - 1.0 / new_z)
 	_target_zoom = new_z
 
+func _space_carto_name(raw: String) -> String:
+	var up := raw.to_upper()
+	var out := ""
+	for i in range(up.length()):
+		var ch := up[i]
+		if ch == " ":
+			out += "  "
+		else:
+			out += ch
+			if i + 1 < up.length() and up[i + 1] != " ":
+				out += " "
+	return out
+
 func _rects_overlap(r: Rect2, placed: Array[Rect2]) -> bool:
 	for p in placed:
 		if r.intersects(p):
@@ -706,10 +721,11 @@ func _draw() -> void:
 			if placed_ok or is_player:
 				_draw_map_label(tfont, final_tpos, kname, fsz, Color("#FFE875") if is_player else Color("#F3EFE6"), inv_z, 1.9)
 
-	# 2. CẤP 3, 4, 5 — HIỂN THỊ TÊN TỈNH, THÀNH PHỐ, TÀI NGUYÊN & CÔNG TRÌNH SẮC NÉT (SCREEN-SPACE)!
+	# 2. CẤP 3, 4, 5 — CHỮ TỈNH SERIF GIÃN CHỮ MỰC CHÌM + THẺ CÔNG TRÌNH ĐÓNG KHUNG (CHUẨN ẢNH MẪU!)
 	if lod == "PROVINCE" or lod == "DETAILED" or lod == "CLOSEUP":
+		var pfont: Font = _serif_font if _serif_font else tfont
 		var drawn_p := 0
-		var max_p := 500
+		var max_p := 450
 		for pid in range(1, sim.province_count + 1):
 			var pos := _prov_world_pos(pid)
 			if not vis.has_point(pos):
@@ -718,43 +734,34 @@ func _draw() -> void:
 			if drawn_p > max_p:
 				break
 			var lt := sim.prov_loc[pid]
-			var ridx := get_province_resource_idx(sim.prov_terrain[pid], lt, pid)
 			var is_cap := (lt == 0)
 
-			# Điểm 5: Nhãn tên tỉnh kiểu "Mực chìm trên bản đồ" (Atlas Ink Style — sang & không chói!)
-			draw_set_transform(pos, 0.0, Vector2(inv_z, inv_z))
-			var p_title := sim.get_province_name(pid).to_upper()
-			var pfsz := 11 if lod == "PROVINCE" else (13 if lod == "DETAILED" else 14)
-			var ptw := tfont.get_string_size(p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz).x
-			var ty_off := -28.0 if is_cap else -4.0
-			draw_string(tfont, Vector2(-ptw * 0.5 + 1.0, ty_off + 1.0), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(1.0, 0.96, 0.86, 0.30))
-			draw_string(tfont, Vector2(-ptw * 0.5, ty_off), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(0.06, 0.05, 0.04, 0.78))
+			# Xoay nhẹ ngẫu nhiên ổn định theo từng tỉnh (-11°..+11°) giống chữ bản đồ cổ
+			var ang := float(((pid * 29) % 15) - 7) * 0.026
+			draw_set_transform(pos, ang, Vector2(inv_z, inv_z))
+			var p_title := _space_carto_name(sim.get_province_name(pid))
+			var pfsz := 12 if lod == "PROVINCE" else (14 if lod == "DETAILED" else 16)
+			var ptw := pfont.get_string_size(p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz).x
+			var ty_off := -26.0 if is_cap else 3.0
+			draw_string(pfont, Vector2(-ptw * 0.5 + 0.8, ty_off + 0.8), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(0.98, 0.94, 0.82, 0.20))
+			draw_string(pfont, Vector2(-ptw * 0.5, ty_off), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(0.05, 0.045, 0.035, 0.78))
 
-			if lod == "DETAILED" or lod == "CLOSEUP":
-				var isz := 22.0 if lod == "DETAILED" else 26.0
-				var pop_s := "Dân: %d · %s" % [sim.prov_pop[pid], RESOURCE_NAMES[ridx]]
-				var sfsz := 11 if lod == "DETAILED" else 12
-				var stw := bfont.get_string_size(pop_s, HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz).x
-				var pop_y := 38.0 if is_cap else 11.0
-				draw_string_outline(bfont, Vector2(-stw * 0.5, pop_y), pop_s, HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz, 3, Color(0, 0, 0, 0.94))
-				draw_string(bfont, Vector2(-stw * 0.5, pop_y), pop_s, HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz, Color("#d8f0c8"))
-
-				var badges: Array = []
-				badges.append({"ic": RESOURCE_ICONS[ridx], "txt": ""})
-				if sim.prov_farm[pid] > 0: badges.append({"ic": "loc_farm", "txt": "%d" % sim.prov_farm[pid]})
-				if sim.prov_market[pid] > 0: badges.append({"ic": "loc_trade", "txt": "%d" % sim.prov_market[pid]})
-				if sim.prov_fort[pid] > 0: badges.append({"ic": "loc_fortress", "txt": "%d" % sim.prov_fort[pid]})
-				var spacing := isz * 1.22
-				var start_x := -(float(badges.size() - 1) * spacing) * 0.5
-				var by := 56.0 if is_cap else 26.0
-				for bi in range(badges.size()):
-					var bx := start_x + float(bi) * spacing
-					var tex: Texture2D = _icons.get(badges[bi]["ic"], null)
-					if tex:
-						draw_texture_rect(tex, Rect2(bx - isz * 0.5, by - isz * 0.5, isz, isz), false)
-					if String(badges[bi]["txt"]) != "":
-						draw_string_outline(bfont, Vector2(bx + isz * 0.25, by + isz * 0.45), String(badges[bi]["txt"]), HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz, 3, Color(0, 0, 0, 0.96))
-						draw_string(bfont, Vector2(bx + isz * 0.25, by + isz * 0.45), String(badges[bi]["txt"]), HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz, Color("#ffe373"))
+			# Thẻ công trình thu nhỏ đóng khung (như ảnh mẫu — chỉ hiện ở tỉnh có công trình / thủ đô / pháo đài khi zoom gần!)
+			var has_b := (sim.prov_fort[pid] > 0 or sim.prov_market[pid] > 0 or sim.prov_farm[pid] > 0)
+			if has_b and (lod == "DETAILED" or lod == "CLOSEUP" or (lod == "PROVINCE" and (sim.prov_fort[pid] > 0 or sim.prov_market[pid] > 0))):
+				var b_ic_key := "loc_fortress" if sim.prov_fort[pid] > 0 else ("loc_trade" if sim.prov_market[pid] > 0 else "loc_farm")
+				var b_lvl := sim.prov_fort[pid] + sim.prov_market[pid] + sim.prov_farm[pid]
+				var tex: Texture2D = _icons.get(b_ic_key, null)
+				if tex:
+					draw_set_transform(pos, 0.0, Vector2(inv_z, inv_z))
+					var cw := 30.0 if lod == "PROVINCE" else 36.0
+					var ch := 20.0 if lod == "PROVINCE" else 24.0
+					var cy := (-46.0 if is_cap else -22.0)
+					var cr := Rect2(-cw * 0.5, cy, cw, ch)
+					draw_rect(cr, Color(0.07, 0.065, 0.08, 0.92), true)
+					draw_rect(cr, Color(0.76, 0.64, 0.42, 0.85), false, 1.2)
+					draw_texture_rect(tex, Rect2(-cw * 0.5 + 3.0, cy + 2.0, ch - 4.0, ch - 4.0), false)
+					draw_string(bfont, Vector2(-cw * 0.5 + ch + 1.0, cy + ch - 5.0), "%d" % b_lvl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10 if lod == "PROVINCE" else 11, Color("#f2d06b"))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 3. ĐẠO QUÂN, MŨI TÊN HÀNH QUÂN A*, VÂY THÀNH & GIAO TRANH
