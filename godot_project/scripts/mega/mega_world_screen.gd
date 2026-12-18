@@ -119,6 +119,9 @@ var war_banner_sub: Label
 var paused_ribbon: PanelContainer
 var event_feed_panel: PanelContainer
 var event_feed_box: VBoxContainer
+var council_bar_panel: PanelContainer
+var council_bar_hb: HBoxContainer
+var _roster_sort_key: String = "mar" # adm | mar | dip | int | loy
 var _war_banner_timer := 0.0
 var _live_battle_pid := -1
 var selection_mode := false
@@ -466,6 +469,7 @@ func _build_ui() -> void:
 
 	var lc_scroll := ScrollContainer.new()
 	lc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lcvb.add_child(lc_scroll)
 	card_body = VBoxContainer.new()
 	card_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -657,7 +661,7 @@ func _build_ui() -> void:
 	var br_hb := HBoxContainer.new()
 	br_hb.anchor_left = 1.0; br_hb.anchor_right = 1.0
 	br_hb.anchor_top = 1.0; br_hb.anchor_bottom = 1.0
-	br_hb.offset_left = -980; br_hb.offset_right = -10
+	br_hb.offset_left = -700; br_hb.offset_right = -10
 	br_hb.offset_top = -56; br_hb.offset_bottom = -10
 	br_hb.alignment = BoxContainer.ALIGNMENT_END
 	br_hb.z_index = 12
@@ -902,6 +906,23 @@ func _build_ui() -> void:
 	event_feed_box.add_theme_constant_override("separation", 3)
 	event_feed_panel.add_child(event_feed_box)
 
+	# v2.5 KoH2-Style Bottom-Center 6-Portrait Royal Council Quick Bar (tự ẩn khi chọn đạo quân!)
+	council_bar_panel = PanelContainer.new()
+	council_bar_panel.anchor_left = 0.5; council_bar_panel.anchor_right = 0.5
+	council_bar_panel.anchor_top = 1.0; council_bar_panel.anchor_bottom = 1.0
+	council_bar_panel.offset_left = -228; council_bar_panel.offset_right = 228
+	council_bar_panel.offset_top = -74; council_bar_panel.offset_bottom = -10
+	council_bar_panel.z_index = 14
+	var cb_st := _box(UI_BG_PANEL, UI_BORDER_STRONG, 1, 8)
+	cb_st.content_margin_left = 8; cb_st.content_margin_right = 8
+	cb_st.content_margin_top = 5; cb_st.content_margin_bottom = 5
+	council_bar_panel.add_theme_stylebox_override("panel", cb_st)
+	root.add_child(council_bar_panel)
+	council_bar_hb = HBoxContainer.new()
+	council_bar_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	council_bar_hb.add_theme_constant_override("separation", 6)
+	council_bar_panel.add_child(council_bar_hb)
+
 	picker_banner = PanelContainer.new()
 	picker_banner.anchor_left = 0.5; picker_banner.anchor_right = 0.5
 	picker_banner.offset_left = -380; picker_banner.offset_right = 380
@@ -1117,8 +1138,9 @@ func _rebuild_left_nav() -> void:
 	var sections := [
 		[
 			["NATION", "QUỐC GIA", "ui_crown", "F1", [
+				["Đại Điện Thiết Triều", "AUDIENCE"], ["6 Ô Chính Sách Hoàng Gia", "POLICIES"], ["Danh Bạ Quan Tướng", "OFFICER_ROSTER"],
 				["Tổng Quan (7 Tab)", "OVERVIEW"], ["Cây Nhiệm Vụ (12 Mốc)", "MISSIONS"], ["4 Nhánh Di Sản Văn Minh", "LEGACY"],
-				["Nội Các & Thể Chế", "GOV_CABINET"], ["Trung Tâm Nhân Sự (12 Tab)", "PERSONNEL"], ["Thiết Triều & Phe Phái", "COURT"], ["Luật & Gia Tộc", "LAWS"],
+				["Nội Các & Thể Chế", "GOV_CABINET"], ["Trung Tâm Nhân Sự (12 Tab)", "PERSONNEL"], ["Luật & Gia Tộc", "LAWS"],
 			]],
 			["DOMESTIC", "ĐỐI NỘI", "res_population", "F2", [
 				["13 Tầng Lớp & Khủng Hoảng", "GOV_CABINET"], ["Bản Đồ Ổn Định", "MAP_STABILITY"],
@@ -1257,6 +1279,8 @@ func _on_armies_selected(ids: Array) -> void:
 func _refresh_army_bar() -> void:
 	if _selected_army_ids.is_empty():
 		army_bar.visible = false
+		if council_bar_panel:
+			council_bar_panel.visible = not selection_mode
 		return
 	var tot_inf := 0; var tot_cav := 0; var tot_arc := 0; var tot_sg := 0; var any_auto := false
 	for aid in _selected_army_ids:
@@ -1272,6 +1296,8 @@ func _refresh_army_bar() -> void:
 	army_auto_btn.text = "Tự Động Đánh: BẬT" if any_auto else "Tự Động Đánh: TẮT"
 	_sbtn(army_auto_btn, Color("#245938") if any_auto else Color("#24364a"), Color("#30784b"), Color("#82cfa6") if any_auto else Color("#78a8d9"))
 	army_bar.visible = true
+	if council_bar_panel:
+		council_bar_panel.visible = false
 
 func _on_army_march_ordered(ids: Array, dest_pid: int) -> void:
 	if sfx_sys: sfx_sys.play_march()
@@ -1393,6 +1419,67 @@ func _refresh_hud() -> void:
 		var target_e := ek
 		wb.pressed.connect(func(): _open_peace_conference(target_e))
 		war_strip.add_child(wb)
+
+	# v2.5 EU4-Style 1-Click Smart Alert Chips (Thiết Triều / Chính Sách / Di Sản / Đại Thần Rảnh)
+	if sim.court_pol_sys and not selection_mode:
+		for al in sim.court_pol_sys.get_active_alerts(sim):
+			var ab := Button.new()
+			ab.icon = _ic(String(al["icon"]))
+			ab.text = String(al["label"])
+			ab.add_theme_font_size_override("font_size", 12)
+			_sbtn(ab, al["bg"], UI_BG_BTN_HOV, al["brd"], UI_TEXT_PRIMARY, 3)
+			var act_s := String(al["action"])
+			ab.pressed.connect(func(): _open_card(act_s))
+			war_strip.add_child(ab)
+
+	# v2.5 KoH2-Style 6-Portrait Royal Council Quick Bar
+	if council_bar_panel and council_bar_hb and sim.court_pol_sys:
+		council_bar_panel.visible = (not selection_mode) and (not army_bar.visible)
+		for c in council_bar_hb.get_children():
+			c.queue_free()
+		var cps := sim.court_pol_sys
+		cps.sync_council_seats(sim)
+		for si in range(6):
+			var seat: Dictionary = RoyalCourtPolicySys.COUNCIL_SEATS[si]
+			var cid := cps.council_cids[si]
+			var task: Dictionary = cps.council_tasks[si]
+			var is_busy := not task.is_empty()
+			var loy := sim.dyn_sys.c_loyalty[cid] if (cid >= 0 and sim.dyn_sys) else 70.0
+			var cname := sim.dyn_sys.c_name[cid] if (cid >= 0 and sim.dyn_sys) else "(Trống)"
+			var sbtn := Button.new()
+			sbtn.custom_minimum_size = Vector2(66, 54)
+			var st_txt := ("Đang công tác: %s (còn %d tháng)" % [RoyalCourtPolicySys.COUNCIL_TASKS[task["task_id"]]["label"], int(task["months_left"])]) if is_busy else "Đang rảnh — Nhấn để phái công tác 1 chạm!"
+			sbtn.tooltip_text = "%s: %s\nTrung thành: %.0f%%\n%s" % [String(seat["title"]), cname, loy, st_txt]
+			var brd_c := UI_TEXT_NEG if loy < 40.0 else (UI_TEXT_GOLD if is_busy else UI_TEXT_POS)
+			_sbtn(sbtn, Color("#1c1a12") if is_busy else Color("#12161d"), UI_BG_BTN_HOV, brd_c, UI_TEXT_PRIMARY, 2)
+			var seat_i := si
+			sbtn.pressed.connect(func(): _show_council_dispatch_modal(seat_i))
+
+			var svb := VBoxContainer.new()
+			svb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			svb.offset_left = 3; svb.offset_right = -3; svb.offset_top = 2; svb.offset_bottom = -2
+			svb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			svb.alignment = BoxContainer.ALIGNMENT_CENTER
+			svb.add_theme_constant_override("separation", 1)
+			sbtn.add_child(svb)
+
+			var av := TextureRect.new()
+			av.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			av.custom_minimum_size = Vector2(32, 32)
+			av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			av.texture = sim.dyn_sys.get_avatar_for_char(sim, cid) if (cid >= 0 and sim.dyn_sys) else _ic(String(seat["icon"]))
+			svb.add_child(av)
+
+			var rl := Label.new()
+			rl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			rl.clip_text = true
+			rl.text = ("%dth" % int(task["months_left"])) if is_busy else String(seat["title"]).split(" ")[0]
+			rl.add_theme_font_size_override("font_size", 10)
+			rl.add_theme_color_override("font_color", UI_TEXT_GOLD if is_busy else UI_TEXT_PRIMARY)
+			svb.add_child(rl)
+			council_bar_hb.add_child(sbtn)
 
 	# MODULE 4: CARD 1 — ĐẠO QUÂN CỦA BẠN
 	if army_outliner_box:
@@ -1650,7 +1737,7 @@ func _open_card(mode: String) -> void:
 		if _card_history.size() > 10:
 			_card_history.remove_at(0)
 	_card_mode = mode
-	left_card.offset_left = -660 if mode in ["MISSIONS", "LEGACY"] else -560
+	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else -560
 	left_card.visible = true
 	if outliner_panel: outliner_panel.visible = false
 	if event_feed_panel: event_feed_panel.visible = false
@@ -1710,6 +1797,211 @@ func _refresh_card() -> void:
 		"LIVE_BATTLE": _render_live_battle_card()
 		"MISSIONS": _render_mission_tree_card()
 		"LEGACY": _render_legacy_tree_card()
+		"AUDIENCE": _render_audience_card()
+		"POLICIES": _render_policies_card()
+		"OFFICER_ROSTER": _render_officer_roster_card()
+
+func _show_council_dispatch_modal(seat_idx: int) -> void:
+	if not sim.court_pol_sys:
+		return
+	var cps := sim.court_pol_sys
+	var seat: Dictionary = RoyalCourtPolicySys.COUNCIL_SEATS[seat_idx]
+	var cid := cps.council_cids[seat_idx]
+	var task: Dictionary = cps.council_tasks[seat_idx]
+	var cname := sim.dyn_sys.c_name[cid] if (cid >= 0 and sim.dyn_sys) else "(Chưa bổ nhiệm)"
+	_open_modal("HỘI ĐỒNG HOÀNG GIA · %s" % String(seat["title"]).to_upper())
+
+	var hb := HBoxContainer.new(); hb.add_theme_constant_override("separation", 12); modal_vb.add_child(hb)
+	var av := TextureRect.new(); av.custom_minimum_size = Vector2(72, 80)
+	av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	av.texture = sim.dyn_sys.get_avatar_for_char(sim, cid) if (cid >= 0 and sim.dyn_sys) else _ic(String(seat["icon"]))
+	hb.add_child(av)
+	var il := Label.new(); il.size_flags_horizontal = Control.SIZE_EXPAND_FILL; il.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if cid >= 0 and sim.dyn_sys:
+		var st := DynastyCharSys.unpack_stats(sim.dyn_sys.c_stats[cid])
+		il.text = "%s (%d tuổi)\nQuản trị: %d · Quân sự: %d · Ngoại giao: %d · Mưu lược: %d\nTrung thành: %.0f%% · Tính cách: %s" % [
+			cname, sim.dyn_sys.c_age[cid], st[0], st[1], st[2], st[3], sim.dyn_sys.c_loyalty[cid], DynastyCharSys.TRAIT_NAMES[sim.dyn_sys.c_trait[cid]]
+		]
+	else:
+		il.text = "Ghế %s hiện đang trống." % String(seat["title"])
+	il.add_theme_font_size_override("font_size", 14); il.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+	hb.add_child(il)
+
+	if not task.is_empty():
+		var tdef: Dictionary = RoyalCourtPolicySys.COUNCIL_TASKS[task["task_id"]]
+		var bl := Label.new()
+		bl.text = "Đang thi hành nhiệm vụ: %s (Còn %d / %d tháng)\n%s" % [tdef["label"], int(task["months_left"]), int(task["total_months"]), tdef["desc"]]
+		bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		bl.add_theme_font_size_override("font_size", 14); bl.add_theme_color_override("font_color", UI_TEXT_GOLD)
+		modal_vb.add_child(bl)
+	else:
+		var def_tid := String(seat["task"])
+		var tdef: Dictionary = RoyalCourtPolicySys.COUNCIL_TASKS[def_tid]
+		var db := Button.new()
+		db.text = "PHÁI ĐI: %s (-%d Vàng · %d Tháng)\n%s" % [String(tdef["label"]).to_upper(), int(tdef["cost"]), int(tdef["months"]), String(tdef["desc"])]
+		db.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; db.add_theme_font_size_override("font_size", 14)
+		_sbtn(db, Color("#1a4d30"), Color("#246b43"), UI_TEXT_POS, Color("#ffffff"), 8)
+		db.pressed.connect(func():
+			var r := cps.dispatch_councilor(sim, seat_idx, def_tid)
+			_toast(String(r["msg"]))
+			modal_overlay.visible = false
+			_refresh_hud()
+		)
+		modal_vb.add_child(db)
+
+	var bot := HBoxContainer.new(); bot.add_theme_constant_override("separation", 8); modal_vb.add_child(bot)
+	var chg := Button.new(); chg.text = "Thay Người Từ Danh Bạ Quan Tướng →"; chg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sbtn(chg, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER_STRONG, UI_TEXT_GOLD, 6)
+	chg.pressed.connect(func(): modal_overlay.visible = false; _open_card("OFFICER_ROSTER"))
+	var cls := Button.new(); cls.text = "Đóng"
+	_sbtn(cls, Color("#241b1c"), Color("#5c2424"), UI_BORDER, UI_TEXT_PRIMARY, 6)
+	cls.pressed.connect(func(): modal_overlay.visible = false)
+	bot.add_child(chg); bot.add_child(cls)
+
+func _render_audience_card() -> void:
+	card_title.text = "ĐẠI ĐIỆN THIẾT TRIỀU HẰNG MÙA"
+	card_subtitle.text = "Nghe quan dân & tướng lĩnh tâu trình — Quyết định của Ngài sẽ để lại hậu quả thực tế!"
+	if not sim.court_pol_sys:
+		return
+	var pets := sim.court_pol_sys.seasonal_petitions
+	if pets.is_empty():
+		var el := Label.new()
+		el.text = "Đã hoàn tất toàn bộ bản tấu trong mùa này!\nCác bản tấu mới sẽ được trình lên vào đầu mùa tiếp theo."
+		el.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		el.add_theme_font_size_override("font_size", 15); el.add_theme_color_override("font_color", UI_TEXT_GOLD)
+		card_body.add_child(el)
+		return
+	var pet: Dictionary = pets[0]
+	var cnt_l := Label.new(); cnt_l.text = "Bản tấu đang chờ xử lý: %d" % pets.size()
+	_title(cnt_l, 13, UI_TEXT_GOLD); card_body.add_child(cnt_l)
+
+	var pan := PanelContainer.new()
+	var pst := _box(Color(0.09, 0.08, 0.11, 0.96), UI_BORDER_HOVER, 2, 8)
+	pst.content_margin_left = 12; pst.content_margin_right = 12; pst.content_margin_top = 10; pst.content_margin_bottom = 10
+	pan.add_theme_stylebox_override("panel", pst)
+	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 8); pan.add_child(vb)
+
+	var phb := HBoxContainer.new(); phb.add_theme_constant_override("separation", 10)
+	var pcid := int(pet["petitioner_cid"])
+	var av := TextureRect.new(); av.custom_minimum_size = Vector2(68, 76)
+	av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	av.texture = sim.dyn_sys.get_avatar_for_char(sim, pcid) if (pcid >= 0 and sim.dyn_sys) else _ic("ui_crown")
+	phb.add_child(av)
+	var tvb := VBoxContainer.new(); tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var pl := Label.new(); pl.text = "%s · %s" % [String(pet["name"]), String(pet["role"])]
+	_title(pl, 15, UI_TEXT_GOLD); tvb.add_child(pl)
+	var tl := Label.new(); tl.text = String(pet["title"]); tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title(tl, 14, UI_TEXT_PRIMARY); tvb.add_child(tl)
+	phb.add_child(tvb); vb.add_child(phb)
+
+	var sl := Label.new(); sl.text = String(pet["story"]); sl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sl.add_theme_font_size_override("font_size", 14); sl.add_theme_color_override("font_color", Color("#eae0cc"))
+	vb.add_child(sl)
+
+	var opts: Array = pet["options"]
+	for oi in range(opts.size()):
+		var ob := Button.new()
+		ob.text = "%d. %s" % [oi + 1, String(opts[oi]["label"])]
+		ob.alignment = HORIZONTAL_ALIGNMENT_LEFT; ob.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ob.add_theme_font_size_override("font_size", 13)
+		_sbtn(ob, Color("#1a2433"), Color("#293b54"), UI_BORDER_STRONG, UI_TEXT_PRIMARY, 7)
+		var opt_i := oi
+		ob.pressed.connect(func():
+			var res := sim.court_pol_sys.resolve_petition(sim, 0, opt_i)
+			_show_outcome_reveal_modal(res)
+			_refresh_hud()
+		)
+		vb.add_child(ob)
+	card_body.add_child(pan)
+
+func _render_policies_card() -> void:
+	if not sim.court_pol_sys:
+		return
+	var cps := sim.court_pol_sys
+	card_title.text = "6 Ô CHÍNH SÁCH HOÀNG GIA (%d / %d)" % [cps.active_policies.size(), RoyalCourtPolicySys.MAX_POLICY_SLOTS]
+	card_subtitle.text = "Tổng chi phí duy trì: -%d Vàng/tháng · Bấm vào chính sách để Ban hành hoặc Bãi bỏ!" % cps.get_total_policy_upkeep()
+
+	var cols := HBoxContainer.new(); cols.add_theme_constant_override("separation", 8); card_body.add_child(cols)
+	for cat in ["Kinh Tế", "Quân Sự", "Trị An"]:
+		var cvb := VBoxContainer.new(); cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; cvb.add_theme_constant_override("separation", 5)
+		var ch := Label.new(); ch.text = cat.to_upper(); ch.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_title(ch, 13, UI_TEXT_GOLD); cvb.add_child(ch)
+		for p in RoyalCourtPolicySys.POLICY_DEFS:
+			if String(p["cat"]) != cat:
+				continue
+			var pid_s := String(p["id"])
+			var on := cps.has_policy(pid_s)
+			var pb := Button.new()
+			pb.alignment = HORIZONTAL_ALIGNMENT_LEFT; pb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			pb.text = "%s %s (-%dV/th)\n  %s" % ["✓ ĐANG BẬT:" if on else "○", String(p["title"]), int(p["upkeep"]), String(p["effect"])]
+			pb.add_theme_font_size_override("font_size", 11)
+			_sbtn(pb, Color("#133020") if on else UI_BG_BTN, UI_BG_BTN_HOV, UI_TEXT_POS if on else UI_BORDER, UI_TEXT_POS if on else UI_TEXT_PRIMARY, 5)
+			pb.pressed.connect(func():
+				var r := cps.toggle_policy(sim, pid_s)
+				_toast(String(r["msg"]))
+				_refresh_hud()
+			)
+			cvb.add_child(pb)
+		cols.add_child(cvb)
+
+func _render_officer_roster_card() -> void:
+	if not sim.dyn_sys:
+		return
+	var ds := sim.dyn_sys
+	var pk := sim.player_kingdom_idx
+	card_title.text = "DANH BẠ QUAN TƯỚNG TRIỀU ĐÌNH"
+	card_subtitle.text = "Sắp xếp nhân tài theo năng lực thật (Quản trị · Quân sự · Ngoại giao · Mưu lược · Trung thành)"
+
+	var shb := HBoxContainer.new(); shb.add_theme_constant_override("separation", 5); card_body.add_child(shb)
+	for sk in [["adm", "Quản Trị"], ["mar", "Quân Sự"], ["dip", "Ngoại Giao"], ["int", "Mưu Lược"], ["loy", "Trung Thành"]]:
+		var sb := Button.new(); sb.text = sk[1]; sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sb.add_theme_font_size_override("font_size", 12)
+		var k_str: String = String(sk[0])
+		var is_cur: bool = (_roster_sort_key == k_str)
+		_sbtn(sb, Color("#2b2312") if is_cur else UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER_HOVER if is_cur else UI_BORDER, UI_TEXT_GOLD if is_cur else UI_TEXT_PRIMARY, 4)
+		sb.pressed.connect(func(): _roster_sort_key = k_str; _refresh_card())
+		shb.add_child(sb)
+
+	var list: Array[int] = ds.get_kingdom_characters(pk, 48)
+	list.sort_custom(func(a: int, b: int) -> bool:
+		var sa := DynastyCharSys.unpack_stats(ds.c_stats[a])
+		var sb_arr := DynastyCharSys.unpack_stats(ds.c_stats[b])
+		match _roster_sort_key:
+			"adm": return sa[0] > sb_arr[0]
+			"mar": return sa[1] > sb_arr[1]
+			"dip": return sa[2] > sb_arr[2]
+			"int": return sa[3] > sb_arr[3]
+			_: return ds.c_loyalty[a] > ds.c_loyalty[b]
+	)
+
+	var lim := mini(18, list.size())
+	for idx in range(lim):
+		var cid := list[idx]
+		var st := DynastyCharSys.unpack_stats(ds.c_stats[cid])
+		var row := PanelContainer.new()
+		var rst := _box(Color(0.09, 0.09, 0.12, 0.92), UI_BORDER, 1, 6)
+		rst.content_margin_left = 8; rst.content_margin_right = 8; rst.content_margin_top = 5; rst.content_margin_bottom = 5
+		row.add_theme_stylebox_override("panel", rst)
+		var rhb := HBoxContainer.new(); rhb.add_theme_constant_override("separation", 8); row.add_child(rhb)
+		var av := TextureRect.new(); av.custom_minimum_size = Vector2(34, 38)
+		av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		av.texture = ds.get_avatar_for_char(sim, cid)
+		rhb.add_child(av)
+		var il := Label.new(); il.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var surn := ds.c_surname[cid] if cid < ds.c_surname.size() else ""
+		il.text = "%s (Họ %s · %s · %d tuổi)\nQT:%d  QS:%d  NG:%d  ML:%d  ·  Trung thành: %.0f%%  ·  %s" % [
+			ds.c_name[cid], surn, DynastyCharSys.ROLE_NAMES[ds.c_role[cid]], ds.c_age[cid],
+			st[0], st[1], st[2], st[3], ds.c_loyalty[cid], DynastyCharSys.TRAIT_NAMES[ds.c_trait[cid]]
+		]
+		il.add_theme_font_size_override("font_size", 11); il.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+		rhb.add_child(il)
+		var prof_b := Button.new(); prof_b.text = "Hồ Sơ"
+		prof_b.add_theme_font_size_override("font_size", 11)
+		_sbtn(prof_b, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER_STRONG, UI_TEXT_GOLD, 3)
+		var target_c := cid
+		prof_b.pressed.connect(func(): MegaExpansionUI.show_character_profile_modal(self, target_c))
+		rhb.add_child(prof_b)
+		card_body.add_child(row)
 
 func _render_mission_tree_card() -> void:
 	sim._update_mission_progress()

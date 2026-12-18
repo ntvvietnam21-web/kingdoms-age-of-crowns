@@ -133,6 +133,7 @@ var infra_sys: InfraEnvSys
 var law_sys: NobleLawCrisisSys
 var bloc_sys: DiplomacyBlocSys
 var hist_sys: WorldHistoryObjSys
+var court_pol_sys: RoyalCourtPolicySys
 var mission_tree: Array = [] # 12-node branching mission tree
 var k_legacies: Dictionary = {} # kid -> Array[String]
 var war_feed: Array = [] # [{date, text, pid, tone}] live feed for bottom-right HUD
@@ -344,6 +345,8 @@ func load_mega_world(seed_override: int = -1) -> bool:
 	cmd_sys.init_for_world(self)
 	merit_sys = MeritocracyRankSys.new()
 	merit_sys.init_for_world(self)
+	court_pol_sys = RoyalCourtPolicySys.new()
+	court_pol_sys.init_for_world(self)
 
 	sparse_diplomacy.clear()
 	chronicle = [
@@ -935,8 +938,13 @@ func _process_battles_daily() -> bool:
 		var atk_mult := 1.0 + float(atk["general_atk"]) * 0.04 + float(k_tech_level[int(atk["owner"])]) * 0.05
 		if has_legacy(int(atk["owner"]), "mil_1"): atk_mult += 0.10
 		if has_legacy(int(atk["owner"]), "mil_4"): atk_mult += 0.15
+		if court_pol_sys and int(atk["owner"]) == player_kingdom_idx:
+			if court_pol_sys.has_policy("pol_drill"): atk_mult += 0.12
+			if court_pol_sys.has_policy("pol_cav"): atk_mult += 0.10
 		def_mult += float(def["general_def"]) * 0.04 + float(k_tech_level[int(def["owner"])]) * 0.05
 		if has_legacy(int(def["owner"]), "mil_1"): def_mult += 0.10
+		if court_pol_sys and int(def["owner"]) == player_kingdom_idx and court_pol_sys.has_policy("pol_fort"):
+			def_mult += 0.15
 		if season_idx == 3:
 			atk_mult *= 0.85
 
@@ -1046,13 +1054,24 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 	var tax_leg_mul := (1.10 if has_legacy(kid, "adm_1") else 1.0) * (1.15 if has_legacy(kid, "adm_4") else 1.0)
 	var tr_leg_mul := (1.15 if has_legacy(kid, "eco_1") else 1.0) * (1.25 if has_legacy(kid, "eco_4") else 1.0)
 	var upk_leg_mul := 0.85 if has_legacy(kid, "mil_3") else 1.0
+	var pol_upk := 0.0
+	if court_pol_sys and kid == player_kingdom_idx:
+		pol_upk = float(court_pol_sys.get_total_policy_upkeep())
+		if court_pol_sys.has_policy("pol_tax"): tax_leg_mul *= 1.12
+		if court_pol_sys.has_policy("pol_guild"): tax_leg_mul *= 1.10
+		if court_pol_sys.has_policy("pol_trade"): tr_leg_mul *= 1.20
+		if court_pol_sys.has_policy("pol_agri"): food_net *= 1.18
+		if court_pol_sys.has_policy("pol_granary"): food_net *= 1.12
+		if court_pol_sys.has_policy("pol_mine"): iron_net *= 1.25
+		if court_pol_sys.has_policy("pol_levy"): mp_net *= 1.25
+		if court_pol_sys.has_policy("pol_supply"): upk_leg_mul *= 0.85
 	trade_g *= tr_leg_mul
 	if has_legacy(kid, "eco_2"): food_net *= 1.15
 	if has_legacy(kid, "eco_3"): iron_net *= 1.20
 	if has_legacy(kid, "dip_2") and vassal_g > 0.0: vassal_g *= 1.25
 	var gross_g := tax_g * tax_leg_mul * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0) + trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0) + maxf(0.0, vassal_g)
 	var marshal_disc := (1.0 - (float(pol_sys.get_council_skill(1)) * 0.03 if (pol_sys and kid == player_kingdom_idx) else 0.0)) * upk_leg_mul
-	var army_upkeep := float(k_soldiers[kid]) * 0.045 * marshal_disc
+	var army_upkeep := float(k_soldiers[kid]) * 0.045 * marshal_disc + pol_upk
 	var debt_interest := float(econ_sys.get_monthly_interest(kid)) if econ_sys else 0.0
 	var goods_cost := gross_g * k_budget_goods[kid]
 	var research_cost := gross_g * k_budget_research[kid]
@@ -1213,6 +1232,10 @@ func _step_month() -> void:
 
 	if econ_sys:
 		econ_sys.step_month(self)
+	if court_pol_sys:
+		court_pol_sys.monthly_tick(self)
+		if month in [3, 6, 9, 12]:
+			court_pol_sys.generate_seasonal_petitions(self)
 	if infra_sys:
 		infra_sys.monthly_tick(self)
 	if pol_sys:
@@ -1721,6 +1744,9 @@ func save_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 		"gov_state": gov_sys.export_state() if gov_sys else {},
 		"cmd_state": cmd_sys.export_state() if cmd_sys else {},
 		"merit_state": merit_sys.export_state() if merit_sys else {},
+		"court_pol_state": court_pol_sys.export_state() if court_pol_sys else {},
+		"k_legacies": k_legacies,
+		"mission_tree": mission_tree,
 		"prov_names": prov_names,
 	}
 	f.store_var(payload)
@@ -1841,6 +1867,13 @@ func load_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 		merit_sys.import_state(payload.get("merit_state", {}), self)
 	elif merit_sys:
 		merit_sys.init_for_world(self)
+	if court_pol_sys:
+		court_pol_sys.import_state(payload.get("court_pol_state", {}), self)
+	if payload.has("k_legacies"):
+		k_legacies = payload["k_legacies"]
+	if payload.has("mission_tree") and not (payload["mission_tree"] as Array).is_empty():
+		mission_tree = payload["mission_tree"]
+		_sync_active_missions()
 
 	rebuild_border_cache()
 	lut_dirty.emit()
