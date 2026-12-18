@@ -113,6 +113,11 @@ var hover_detail_lbl: Label
 var hover_lbl: Label # alias to hover_title_lbl for compatibility
 var toast_panel: PanelContainer
 var toast_lbl: Label
+var war_banner_panel: PanelContainer
+var war_banner_title: Label
+var war_banner_sub: Label
+var _war_banner_timer := 0.0
+var _live_battle_pid := -1
 var selection_mode := false
 var picker_banner: PanelContainer
 var modal_overlay: ColorRect
@@ -158,6 +163,7 @@ func _ready() -> void:
 	sim.battle_finished.connect(_show_battle_report_modal)
 	sim.royal_event_triggered.connect(_show_royal_event_modal)
 	sim.peace_offer_received.connect(_on_ai_peace_offer)
+	sim.war_banner_triggered.connect(_show_war_banner)
 	_refresh_hud()
 
 func _process(delta: float) -> void:
@@ -165,6 +171,10 @@ func _process(delta: float) -> void:
 		sim.advance_realtime(delta)
 	if hover_panel and hover_panel.visible:
 		_position_hover_tooltip()
+	if war_banner_panel and war_banner_panel.visible and _war_banner_timer > 0.0:
+		_war_banner_timer -= delta
+		if _war_banner_timer <= 0.0:
+			war_banner_panel.visible = false
 	_adapt_top_bar_responsive()
 
 func _fmt_num(n: int) -> String:
@@ -299,6 +309,7 @@ func _build_ui() -> void:
 	map_view.province_hovered.connect(_on_province_hovered)
 	map_view.armies_selected.connect(_on_armies_selected)
 	map_view.army_march_ordered.connect(_on_army_march_ordered)
+	map_view.battle_clicked.connect(_on_battle_clicked)
 	map_view.camera_moved.connect(_on_camera_moved)
 
 	var hud := CanvasLayer.new()
@@ -827,6 +838,32 @@ func _build_ui() -> void:
 	toast_lbl.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
 	toast_panel.add_child(toast_lbl)
 
+	# Điểm 5: Dải Banner Chiến Tranh / Thắng Trận gọn (không chặn chuột, tự ẩn!)
+	war_banner_panel = PanelContainer.new()
+	war_banner_panel.anchor_left = 0.5; war_banner_panel.anchor_right = 0.5
+	war_banner_panel.offset_left = -260; war_banner_panel.offset_right = 260
+	war_banner_panel.offset_top = 72; war_banner_panel.offset_bottom = 128
+	war_banner_panel.z_index = 135
+	war_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	war_banner_panel.visible = false
+	root.add_child(war_banner_panel)
+	var wb_vb := VBoxContainer.new()
+	wb_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wb_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	wb_vb.add_theme_constant_override("separation", 2)
+	war_banner_panel.add_child(wb_vb)
+	war_banner_title = Label.new()
+	war_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	war_banner_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title(war_banner_title, 17, UI_TEXT_GOLD)
+	wb_vb.add_child(war_banner_title)
+	war_banner_sub = Label.new()
+	war_banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	war_banner_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	war_banner_sub.add_theme_font_size_override("font_size", 13)
+	war_banner_sub.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+	wb_vb.add_child(war_banner_sub)
+
 	picker_banner = PanelContainer.new()
 	picker_banner.anchor_left = 0.5; picker_banner.anchor_right = 0.5
 	picker_banner.offset_left = -380; picker_banner.offset_right = 380
@@ -1245,6 +1282,26 @@ func _refresh_clock() -> void:
 		else:
 			pause_btn.text = "▸ Chạy"
 			_sbtn(pause_btn, Color("#175934"), Color("#1f7846"), UI_TEXT_POS, Color("#f0fff6"), 4)
+	if left_card and left_card.visible and _card_mode == "LIVE_BATTLE":
+		_refresh_card()
+
+func _show_war_banner(title: String, subtitle: String, tone: String) -> void:
+	if not war_banner_panel:
+		return
+	var bg := Color(0.28, 0.08, 0.08, 0.95) if tone == "WAR" else (Color(0.08, 0.24, 0.14, 0.95) if tone == "WIN" else Color(0.24, 0.10, 0.08, 0.95))
+	var brd := Color("#f87171") if tone == "WAR" else (UI_TEXT_POS if tone == "WIN" else Color("#f59e0b"))
+	var st := _box(bg, brd, 2, 8)
+	st.content_margin_left = 14; st.content_margin_right = 14
+	st.content_margin_top = 7; st.content_margin_bottom = 7
+	war_banner_panel.add_theme_stylebox_override("panel", st)
+	war_banner_title.text = title
+	war_banner_sub.text = subtitle
+	war_banner_panel.visible = true
+	_war_banner_timer = 4.2
+
+func _on_battle_clicked(bpid: int) -> void:
+	_live_battle_pid = bpid
+	_open_card("LIVE_BATTLE")
 
 func _refresh_hud() -> void:
 	_refresh_clock()
@@ -1324,22 +1381,80 @@ func _refresh_hud() -> void:
 			army_outliner_box.add_child(empty_l)
 		else:
 			for a in my_armies:
-				var ab := Button.new()
-				ab.alignment = HORIZONTAL_ALIGNMENT_LEFT
-				ab.icon = _ic("res_military")
-				var tot_s := _fmt_num(MegaSim.get_army_total(a))
-				ab.text = "%s · %s lính%s" % [String(a["general_name"]), tot_s, " [AUTO]" if bool(a["auto_ai"]) else ""]
-				ab.tooltip_text = "Nhấn để tập trung camera & chọn đạo quân của %s" % String(a["general_name"])
-				ab.add_theme_font_size_override("font_size", 13)
-				_sbtn(ab, Color("#14221a"), Color("#1e3628"), Color("#4d8c66"), UI_TEXT_PRIMARY, 6)
 				var aid := int(a["id"])
 				var apid := int(a["pid"])
-				ab.pressed.connect(func():
+				var gcid := int(a.get("general_cid", -1))
+				var is_ret := bool(a.get("retreating", false))
+				var tot_s := _fmt_num(MegaSim.get_army_total(a))
+				var mor_val := clampf(float(a["morale"]), 0.0, 100.0)
+				var g_rank := "Thống Soái"
+				if gcid >= 0 and sim.merit_sys and sim.merit_sys.char_records.has(gcid):
+					var r_idx := int(sim.merit_sys.char_records[gcid].get("mil_rank", 15))
+					g_rank = String(MeritocracyRankSys.MIL_RANKS_17[clampi(r_idx, 0, MeritocracyRankSys.MIL_RANKS_17.size() - 1)]["name"])
+
+				# Điểm 3: Thẻ Chân dung Tướng lĩnh 2D chọn nhanh góc trên phải!
+				var card_btn := Button.new()
+				card_btn.custom_minimum_size = Vector2(0, 54)
+				card_btn.tooltip_text = "Nhấn để tập trung & chọn đạo quân của %s (%s)\nSĩ khí: %.0f%% · Bộ:%d Kỵ:%d Cung:%d Công:%d" % [
+					String(a["general_name"]), g_rank, mor_val, int(a["inf"]), int(a["cav"]), int(a["arc"]), int(a["siege"])
+				]
+				_sbtn(card_btn, Color("#241c1c") if is_ret else Color("#121f18"), Color("#1e3628"), Color("#e2e8f0") if is_ret else Color("#4d8c66"), UI_TEXT_PRIMARY, 4)
+				card_btn.pressed.connect(func():
 					map_view.selected_army_ids = [aid]
 					_on_armies_selected([aid])
-					map_view.focus_on_province(apid, 2.0)
+					map_view.focus_on_province(apid, 1.45)
 				)
-				army_outliner_box.add_child(ab)
+				var chb := HBoxContainer.new()
+				chb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				chb.offset_left = 6; chb.offset_right = -6; chb.offset_top = 4; chb.offset_bottom = -4
+				chb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				chb.add_theme_constant_override("separation", 8)
+				card_btn.add_child(chb)
+
+				var av := TextureRect.new()
+				av.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				av.custom_minimum_size = Vector2(40, 44)
+				av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				if gcid >= 0 and sim.dyn_sys:
+					av.texture = sim.dyn_sys.get_avatar_for_char(sim, gcid)
+				else:
+					av.texture = _ic("res_military")
+				chb.add_child(av)
+
+				var ivb := VBoxContainer.new()
+				ivb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				ivb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				ivb.add_theme_constant_override("separation", 1)
+				var g_lbl := Label.new()
+				g_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				g_lbl.clip_text = true
+				g_lbl.text = String(a["general_name"])
+				_title(g_lbl, 13, UI_TEXT_GOLD)
+				ivb.add_child(g_lbl)
+
+				var sub_lbl := Label.new()
+				sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				sub_lbl.clip_text = true
+				var tag_s := " · 🏳 RÚT LUI" if is_ret else (" · AUTO" if bool(a["auto_ai"]) else "")
+				sub_lbl.text = "%s lính · %s%s" % [tot_s, g_rank, tag_s]
+				sub_lbl.add_theme_font_size_override("font_size", 11)
+				sub_lbl.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+				ivb.add_child(sub_lbl)
+
+				var mor_bg := ColorRect.new()
+				mor_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				mor_bg.custom_minimum_size = Vector2(0, 4)
+				mor_bg.color = Color(0.18, 0.18, 0.22, 0.9)
+				var mor_fill := ColorRect.new()
+				mor_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				mor_fill.anchor_right = mor_val / 100.0
+				mor_fill.anchor_bottom = 1.0
+				mor_fill.color = UI_TEXT_POS if mor_val >= 55.0 else (Color("#f59e0b") if mor_val >= 25.0 else UI_TEXT_NEG)
+				mor_bg.add_child(mor_fill)
+				ivb.add_child(mor_bg)
+				chb.add_child(ivb)
+				army_outliner_box.add_child(card_btn)
 
 	# MODULE 4: CARD 2 — MỤC TIÊU (Có ProgressBar + Nút Thu gọn + Highlight Phần thưởng)
 	if mission_outliner_panel and mission_outliner_box:
@@ -1506,6 +1621,82 @@ func _refresh_card() -> void:
 		"TOP20": _render_top20_card()
 		"CHRONICLE": _render_chronicle_card()
 		"FINDER": _render_finder_card()
+		"LIVE_BATTLE": _render_live_battle_card()
+
+func _render_live_battle_card() -> void:
+	var target_b: Dictionary = {}
+	for b in sim.active_battles:
+		if int(b["pid"]) == _live_battle_pid:
+			target_b = b
+			break
+	if target_b.is_empty():
+		card_title.text = "TRẬN ĐÁNH ĐÃ KẾT THÚC"
+		card_subtitle.text = "Không còn giao tranh tại tỉnh này."
+		return
+	var atk := sim.get_army_by_id(int(target_b["atk_id"]))
+	var def := sim.get_army_by_id(int(target_b["def_id"]))
+	if atk.is_empty() or def.is_empty():
+		_close_card()
+		return
+	var ak := int(target_b["atk_k"])
+	var dk := int(target_b["def_k"])
+	var atk_tot := MegaSim.get_army_total(atk)
+	var def_tot := MegaSim.get_army_total(def)
+	card_title.text = "CHIẾN TRẬN %s" % sim.get_province_name(_live_battle_pid).to_upper()
+	card_subtitle.text = "Ngày thứ %d · Địa hình: %s · Pháo đài cấp %d" % [
+		int(target_b["days"]), MegaSim.TERRAIN_LABELS[sim.prov_terrain[_live_battle_pid]], sim.prov_fort[_live_battle_pid]
+	]
+
+	# Thanh kéo co quân số lớn
+	var pb := ProgressBar.new()
+	pb.min_value = 0; pb.max_value = float(maxi(1, atk_tot + def_tot)); pb.value = float(atk_tot)
+	pb.show_percentage = false; pb.custom_minimum_size = Vector2(0, 22)
+	var bg_s := StyleBoxFlat.new(); bg_s.bg_color = Color("#b91c1c"); bg_s.set_corner_radius_all(4)
+	var fl_s := StyleBoxFlat.new(); fl_s.bg_color = Color("#15803d"); fl_s.set_corner_radius_all(4)
+	pb.add_theme_stylebox_override("background", bg_s)
+	pb.add_theme_stylebox_override("fill", fl_s)
+	var pbl := Label.new()
+	pbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; pbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	pbl.text = "%s (%s)   ⚔   %s (%s)" % [_fmt_num(atk_tot), sim.kingdoms[ak]["name"], _fmt_num(def_tot), sim.kingdoms[dk]["name"]]
+	pbl.add_theme_font_size_override("font_size", 13)
+	pb.add_child(pbl)
+	card_body.add_child(pb)
+
+	# Đội hình 2 tuyến của 2 phe + Chân dung 2D Tướng lĩnh
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 10)
+	card_body.add_child(cols)
+	for side in [["PHE TẤN CÔNG", atk, ak, Color("#14261c")], ["PHE PHÒNG THỦ", def, dk, Color("#291416")]]:
+		var s_army: Dictionary = side[1]
+		var s_k: int = side[2]
+		var pan := PanelContainer.new()
+		pan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var pst := _box(side[3], UI_BORDER_STRONG, 1, 7)
+		pst.content_margin_left = 8; pst.content_margin_right = 8; pst.content_margin_top = 8; pst.content_margin_bottom = 8
+		pan.add_theme_stylebox_override("panel", pst)
+		var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 4)
+		pan.add_child(vb)
+		var hdr := Label.new(); hdr.text = "%s · %s" % [side[0], sim.kingdoms[s_k]["name"]]
+		_title(hdr, 13, UI_TEXT_GOLD)
+		vb.add_child(hdr)
+		var ghb := HBoxContainer.new(); ghb.add_theme_constant_override("separation", 6)
+		var gav := TextureRect.new(); gav.custom_minimum_size = Vector2(44, 48); gav.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; gav.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		var gcid := int(s_army.get("general_cid", -1))
+		gav.texture = sim.dyn_sys.get_avatar_for_char(sim, gcid) if (gcid >= 0 and sim.dyn_sys) else _ic("res_military")
+		ghb.add_child(gav)
+		var gl := Label.new()
+		gl.text = "%s\nCông +%d · Thủ +%d\nSĩ khí: %.0f%%" % [String(s_army["general_name"]), int(s_army["general_atk"]), int(s_army["general_def"]), float(s_army["morale"])]
+		gl.add_theme_font_size_override("font_size", 12)
+		gl.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+		ghb.add_child(gl)
+		vb.add_child(ghb)
+		var fl := Label.new()
+		fl.text = "Tiền tuyến: Bộ %s · Kỵ %s\nHậu tuyến: Cung %s · Công %s" % [_fmt_num(int(s_army["inf"])), _fmt_num(int(s_army["cav"])), _fmt_num(int(s_army["arc"])), _fmt_num(int(s_army["siege"]))]
+		fl.add_theme_font_size_override("font_size", 12)
+		fl.add_theme_color_override("font_color", UI_TEXT_MUTED)
+		vb.add_child(fl)
+		cols.add_child(pan)
 
 func _render_country_card(kid: int) -> void:
 	var k: Dictionary = sim.kingdoms[kid]

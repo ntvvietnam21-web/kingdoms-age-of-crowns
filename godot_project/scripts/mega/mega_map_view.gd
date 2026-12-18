@@ -9,6 +9,7 @@ signal province_clicked(pid: int)
 signal province_hovered(pid: int)
 signal armies_selected(army_ids: Array)
 signal army_march_ordered(army_ids: Array, dest_pid: int)
+signal battle_clicked(pid: int)
 signal camera_moved(cam_pos: Vector2, cam_zoom: float, lod_name: String)
 
 const LUT_W := 256
@@ -390,6 +391,14 @@ func _get_army_world_pos(a: Dictionary) -> Vector2:
 		return p1.lerp(p2, clampf(float(a["move_prog"]), 0.0, 1.0))
 	return p1
 
+func _pick_active_battle(world_pt: Vector2) -> int:
+	var hit_r := 44.0 / _camera.zoom.x
+	for b in sim.active_battles:
+		var bpid := int(b["pid"])
+		if _prov_world_pos(bpid).distance_to(world_pt) <= hit_r:
+			return bpid
+	return -1
+
 func _pick_player_army(world_pt: Vector2) -> int:
 	var hit_r := 28.0 / _camera.zoom.x
 	for a in sim.armies:
@@ -501,6 +510,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					queue_redraw()
 				elif _dragging and not _drag_moved:
 					var wpt := get_global_mouse_position()
+					var hit_bat := _pick_active_battle(wpt)
+					if hit_bat > 0:
+						battle_clicked.emit(hit_bat)
+						queue_redraw()
+						_dragging = false
+						return
 					var hit_army := _pick_player_army(wpt)
 					if hit_army > 0:
 						selected_army_ids = [hit_army]
@@ -706,14 +721,14 @@ func _draw() -> void:
 			var ridx := get_province_resource_idx(sim.prov_terrain[pid], lt, pid)
 			var is_cap := (lt == 0)
 
-			# Vẽ ở tỷ lệ 1:1 màn hình (inv_z) với TÊN TỈNH RIÊNG CỐ ĐỊNH (không dùng mã Tỉnh #...)!
+			# Điểm 5: Nhãn tên tỉnh kiểu "Mực chìm trên bản đồ" (Atlas Ink Style — sang & không chói!)
 			draw_set_transform(pos, 0.0, Vector2(inv_z, inv_z))
-			var p_title := sim.get_province_name(pid)
-			var pfsz := 12 if lod == "PROVINCE" else (14 if lod == "DETAILED" else 15)
-			var ptw := bfont.get_string_size(p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz).x
+			var p_title := sim.get_province_name(pid).to_upper()
+			var pfsz := 11 if lod == "PROVINCE" else (13 if lod == "DETAILED" else 14)
+			var ptw := tfont.get_string_size(p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz).x
 			var ty_off := -28.0 if is_cap else -4.0
-			draw_string_outline(bfont, Vector2(-ptw * 0.5, ty_off), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, 3, Color(0.02, 0.02, 0.02, 0.94))
-			draw_string(bfont, Vector2(-ptw * 0.5, ty_off), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color("#ffffff"))
+			draw_string(tfont, Vector2(-ptw * 0.5 + 1.0, ty_off + 1.0), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(1.0, 0.96, 0.86, 0.30))
+			draw_string(tfont, Vector2(-ptw * 0.5, ty_off), p_title, HORIZONTAL_ALIGNMENT_LEFT, -1, pfsz, Color(0.06, 0.05, 0.04, 0.78))
 
 			if lod == "DETAILED" or lod == "CLOSEUP":
 				var isz := 22.0 if lod == "DETAILED" else 26.0
@@ -756,50 +771,116 @@ func _draw() -> void:
 				continue
 
 			var path: PackedInt32Array = a["path"]
+			var is_ret := bool(a.get("retreating", false))
 			if not path.is_empty():
 				var prev := apos
+				var line_col := Color(0.95, 0.95, 0.98, 0.82) if is_ret else (Color("#ffe066") if is_mine else Color(0.9, 0.35, 0.3, 0.75))
 				for step_pid in path:
 					var nxt := _prov_world_pos(step_pid)
-					draw_line(prev, nxt, Color("#ffe066") if is_mine else Color(0.9, 0.35, 0.3, 0.75), (3.0 if is_sel else 2.0) * inv_z, true)
+					draw_line(prev, nxt, line_col, (2.6 if is_ret else (3.0 if is_sel else 2.0)) * inv_z, true)
 					prev = nxt
-				draw_circle(prev, 5.0 * inv_z, Color("#ffe380") if is_mine else Color("#e05a52"))
+				draw_circle(prev, 5.0 * inv_z, line_col)
 
 			var kcol := Color(sim.kingdoms[own]["color"])
 			var coa := HeraldryGenerator.get_coat_of_arms(own, kcol)
-			var num_txt := "%d" % tot
+			var num_txt := ("%.1fk" % (float(tot) / 1000.0)) if tot >= 10000 else ("%d" % tot)
 			var nfsz := int(clampf(round(13.5 * inv_z), 7, 40))
 			var nw := bfont.get_string_size(num_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, nfsz).x
-			var bw := 22.0 * inv_z + nw + 10.0 * inv_z
+			var ret_extra := (18.0 * inv_z) if is_ret else 0.0
+			var bw := 22.0 * inv_z + nw + 10.0 * inv_z + ret_extra
 			var bh := 22.0 * inv_z
 			var bp := apos + Vector2(-bw * 0.5, -bh - 4.0 * inv_z)
 			if is_sel:
 				draw_rect(Rect2(bp.x - 2.5 * inv_z, bp.y - 2.5 * inv_z, bw + 5.0 * inv_z, bh + 5.0 * inv_z), Color("#ffe373"), false, 2.4 * inv_z)
-			var badge_bg := Color("#1e5e3a") if is_mine else (Color("#8f2424") if sim.is_at_war(pk, own) else Color("#243959"))
+			var badge_bg := Color("#3d3d45") if is_ret else (Color("#1e5e3a") if is_mine else (Color("#8f2424") if sim.is_at_war(pk, own) else Color("#243959")))
 			draw_rect(Rect2(bp.x, bp.y, bw, bh), badge_bg, true)
-			draw_rect(Rect2(bp.x, bp.y, bw, bh), Color("#ffe854") if (is_sel or is_mine) else Color(0.85, 0.78, 0.62, 0.85), false, 1.3 * inv_z)
+			draw_rect(Rect2(bp.x, bp.y, bw, bh), Color("#ffffff") if is_ret else (Color("#ffe854") if (is_sel or is_mine) else Color(0.85, 0.78, 0.62, 0.85)), false, 1.3 * inv_z)
 			draw_texture_rect(coa, Rect2(bp.x + 2.5 * inv_z, bp.y + 2.0 * inv_z, 15.0 * inv_z, 17.5 * inv_z), false)
 			draw_string(bfont, bp + Vector2(21.0 * inv_z, 15.5 * inv_z), num_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, nfsz, Color("#ffffff"))
+			# Điểm 2: Biểu tượng Cờ Trắng tháo chạy (Shattered Retreat!)
+			if is_ret:
+				var fx := bp.x + bw - 14.0 * inv_z
+				var fy := bp.y + 4.0 * inv_z
+				draw_line(Vector2(fx, fy), Vector2(fx, fy + 13.0 * inv_z), Color("#d8d8d8"), 1.6 * inv_z)
+				draw_rect(Rect2(fx + 1.0 * inv_z, fy, 9.5 * inv_z, 7.0 * inv_z), Color("#ffffff"), true)
+				draw_rect(Rect2(fx + 1.0 * inv_z, fy, 9.5 * inv_z, 7.0 * inv_z), Color("#202020"), false, 0.8 * inv_z)
 
 			var mor_ratio := clampf(float(a["morale"]) / 100.0, 0.0, 1.0)
 			var mor_col := Color("#4ee07a") if mor_ratio > 0.55 else (Color("#f0c446") if mor_ratio > 0.25 else Color("#e64545"))
 			draw_rect(Rect2(bp.x, bp.y + bh - 2.5 * inv_z, bw * mor_ratio, 2.5 * inv_z), mor_col, true)
 
+	# Điểm 4: Thanh Vây thành trực quan (% tiến độ + biểu tượng thành lũy ngay trên bản đồ!)
+	var fort_ic: Texture2D = _icons.get("loc_fortress", null)
 	for pid in range(1, sim.province_count + 1):
 		if sim.prov_siege_pct[pid] > 0.5:
 			var sp := _prov_world_pos(pid)
 			if vis.has_point(sp):
-				var r := 16.0 * inv_z
-				draw_arc(sp, r, 0, TAU, 24, Color(0.08, 0.06, 0.05, 0.8), 4.0 * inv_z, true)
-				draw_arc(sp, r, -PI * 0.5, -PI * 0.5 + TAU * (sim.prov_siege_pct[pid] / 100.0), 24, Color("#ffcf4d"), 3.2 * inv_z, true)
+				var pct := clampf(sim.prov_siege_pct[pid], 0.0, 100.0)
+				draw_set_transform(sp, 0.0, Vector2(inv_z, inv_z))
+				var sbw := 68.0
+				var sbh := 18.0
+				var sx := -sbw * 0.5
+				var sy := 10.0
+				draw_rect(Rect2(sx, sy, sbw, sbh), Color(0.07, 0.06, 0.08, 0.92), true)
+				draw_rect(Rect2(sx + 1.0, sy + 1.0, (sbw - 2.0) * (pct / 100.0), sbh - 2.0), Color("#d9982b"), true)
+				draw_rect(Rect2(sx, sy, sbw, sbh), Color("#f2d06b"), false, 1.3)
+				if fort_ic:
+					draw_texture_rect(fort_ic, Rect2(sx + 2.0, sy + 1.0, 15.0, 15.0), false)
+				var s_txt := "Vây %.0f%%" % pct
+				draw_string(bfont, Vector2(sx + 20.0, sy + 13.0), s_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#ffffff"))
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+	# Điểm 1: Thanh Kéo Co Giao Tranh trực tiếp trên bản đồ (AoH3 Live Battle Tug-of-War Bar!)
 	var sw_ic: Texture2D = _icons.get("res_military", null)
 	for b in sim.active_battles:
-		var bp := _prov_world_pos(int(b["pid"]))
-		if vis.has_point(bp) and sw_ic:
-			var bsz := 28.0 * inv_z
-			draw_circle(bp, bsz * 0.62, Color(0.68, 0.12, 0.12, 0.92))
-			draw_arc(bp, bsz * 0.62, 0, TAU, 20, Color("#ffe070"), 2.0 * inv_z, true)
-			draw_texture_rect(sw_ic, Rect2(bp.x - bsz * 0.45, bp.y - bsz * 0.45, bsz * 0.9, bsz * 0.9), false)
+		var bpid := int(b["pid"])
+		var bp := _prov_world_pos(bpid)
+		if not vis.has_point(bp):
+			continue
+		var atk_a := sim.get_army_by_id(int(b["atk_id"]))
+		var def_a := sim.get_army_by_id(int(b["def_id"]))
+		if atk_a.is_empty() or def_a.is_empty():
+			continue
+		var atk_tot := MegaSim.get_army_total(atk_a)
+		var def_tot := MegaSim.get_army_total(def_a)
+		var ak := int(b["atk_k"])
+		var dk := int(b["def_k"])
+		var atk_coa := HeraldryGenerator.get_coat_of_arms(ak, Color(sim.kingdoms[ak]["color"]))
+		var def_coa := HeraldryGenerator.get_coat_of_arms(dk, Color(sim.kingdoms[dk]["color"]))
+		var ratio := float(atk_tot) / maxf(1.0, float(atk_tot + def_tot))
+
+		draw_set_transform(bp, 0.0, Vector2(inv_z, inv_z))
+		# Biểu tượng gươm giao tranh phía trên
+		var pulse := 1.0 + 0.08 * sin(_time_acc * 7.0)
+		draw_circle(Vector2(0, -18), 14.0 * pulse, Color(0.68, 0.12, 0.12, 0.94))
+		draw_arc(Vector2(0, -18), 14.0 * pulse, 0, TAU, 20, Color("#ffe070"), 2.0, true)
+		if sw_ic:
+			draw_texture_rect(sw_ic, Rect2(-10, -28, 20, 20), false)
+
+		# Thanh kéo co quân số [CoA Atk | 2.4k | ====XANH====|===ĐỎ=== | 2.6k | CoA Def]
+		var bar_w := 148.0
+		var bar_h := 24.0
+		var bx := -bar_w * 0.5
+		var by := -2.0
+		draw_rect(Rect2(bx, by, bar_w, bar_h), Color(0.06, 0.06, 0.09, 0.95), true)
+		draw_rect(Rect2(bx, by, bar_w, bar_h), Color("#e5c178"), false, 1.5)
+		draw_texture_rect(atk_coa, Rect2(bx + 3, by + 3, 15, 18), false)
+		draw_texture_rect(def_coa, Rect2(bx + bar_w - 18, by + 3, 15, 18), false)
+
+		var mid_x := bx + 22.0
+		var mid_w := bar_w - 44.0
+		var atk_col := Color("#2ea85d") if ak == pk else Color("#3b82f6")
+		var def_col := Color("#2ea85d") if dk == pk else Color("#dc2626")
+		draw_rect(Rect2(mid_x, by + 4, mid_w * ratio, 9.0), atk_col, true)
+		draw_rect(Rect2(mid_x + mid_w * ratio, by + 4, mid_w * (1.0 - ratio), 9.0), def_col, true)
+		draw_line(Vector2(mid_x + mid_w * ratio, by + 3), Vector2(mid_x + mid_w * ratio, by + 14), Color("#ffffff"), 1.6)
+
+		var a_str := ("%.1fk" % (float(atk_tot) / 1000.0)) if atk_tot >= 1000 else ("%d" % atk_tot)
+		var d_str := ("%.1fk" % (float(def_tot) / 1000.0)) if def_tot >= 1000 else ("%d" % def_tot)
+		draw_string(bfont, Vector2(mid_x + 2, by + 22), a_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#f3efe6"))
+		var dw := bfont.get_string_size(d_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		draw_string(bfont, Vector2(mid_x + mid_w - dw - 2, by + 22), d_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#f3efe6"))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	if _box_selecting:
 		var br := Rect2(_box_start_world, _box_cur_world - _box_start_world).abs()

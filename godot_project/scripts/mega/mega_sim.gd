@@ -1,0 +1,1712 @@
+extends RefCounted
+class_name MegaSim
+## Lõi mô phỏng Đại Thế Giới v2.0 (Real-Time with Pause · 300+ Vương quốc · 11.670 Tỉnh)
+## - Chuẩn gameplay Age of History 3 + chiều sâu mở rộng:
+##   1. Đồng hồ Thời gian thực có Tạm dừng (Pause / 1x–5x) + 4 tầng Tick (Daily / Monthly / Seasonal / Yearly)
+##   2. Đạo quân thật (4 binh chủng: Bộ, Kỵ, Cung, Công thành) + Hành quân A* + Auto-Army
+##   3. Chiến trận 2 tuyến (Tuyến trước / Tuyến sau) + Vây thành (%) + Chiếm đóng (Occupation Stripes)
+##   4. Hội nghị Hòa bình (Warscore Shop: Sáp nhập tỉnh, Bắt Chư hầu, Chiến phí, Đình chiến 3 năm)
+##   5. Kinh tế minh bạch (+Thu / -Chi tháng), Thanh trượt Ngân sách, Thịnh vượng, Nạn đói, Công nghệ & Di sản
+##   6. Border Cache & AI Biên giới thực chiến (dùng chung 100% lệnh với người chơi)
+##   7. Mục tiêu Chiến lược (Missions), Sự kiện Hoàng gia nhân quả & Save/Load ZSTD v2 (tự Migrate v1->v2)
+
+signal state_updated
+signal lut_dirty
+signal day_passed
+signal battle_finished(report: Dictionary)
+signal royal_event_triggered(evt: Dictionary)
+signal peace_offer_received(offer: Dictionary)
+signal war_banner_triggered(title: String, subtitle: String, tone: String)
+
+const STATIC_PATH := "res://data/mega_world/mega_world_static.json"
+const SAVE_SCHEMA_VERSION := 12
+const SEASON_ORDER := ["SPRING", "SUMMER", "AUTUMN", "WINTER"]
+const SEASON_LABELS := {"SPRING": "Mùa Xuân", "SUMMER": "Mùa Hạ", "AUTUMN": "Mùa Thu", "WINTER": "Mùa Đông"}
+const MONTH_NAMES := ["", "Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4", "Tháng 5", "Tháng 6", "Tháng 7", "Tháng 8", "Tháng 9", "Tháng 10", "Tháng 11", "Tháng 12"]
+const TERRAIN_LABELS := ["Đồng bằng", "Rừng già", "Núi cao", "Duyên hải", "Băng nguyên", "Cao nguyên", "Thảo nguyên", "Đầm lầy", "Hoang mạc"]
+const LOCATION_LABELS := ["Thủ Đô", "Đại Thành Thị", "Thị Trấn", "Làng Mạc", "Lâu Đài", "Pháo Đài", "Hải Cảng", "Mỏ Quặng", "Nông Trang", "Trung Tâm Thương Mại"]
+const RELIGION_LABELS := ["Ánh Dương Giáo", "Cổ Thụ Tín Ngưỡng", "Thần Băng Bắc Cực", "Sa Mạc Thánh Đạo", "Hải Thần Giáo", "Huyền Thuật Hội", "Thảo Nguyên Thần Linh"]
+const CULTURE_LABELS := ["Tây Phương Hoàng Triều", "Bắc Cực Chiến Binh", "Đông Hải Huyền Bí", "Rừng Già Cổ Thụ", "Sa Mạc Hoàng Kim", "Thảo Nguyên Du Mục", "Hải Đảo Thương Bang"]
+const SPEED_DAYS_PER_SEC := [0.0, 1.0, 2.5, 5.5, 11.0, 22.0]
+
+const UNIT_COSTS := {
+	"inf":   {"gold": 45, "iron": 8,  "mp": 100, "atk": 10.0, "def": 12.0, "label": "Bộ Binh"},
+	"cav":   {"gold": 75, "iron": 16, "mp": 100, "atk": 16.0, "def": 10.0, "label": "Kỵ Binh"},
+	"arc":   {"gold": 60, "iron": 10, "mp": 100, "atk": 14.0, "def": 6.0,  "label": "Cung Thủ"},
+	"siege": {"gold": 95, "iron": 24, "mp": 80,  "atk": 18.0, "def": 5.0,  "label": "Công Thành"},
+}
+
+var loaded := false
+var map_width := 4096
+var map_height := 2048
+var province_count := 0
+var kingdom_count := 0
+var player_kingdom_idx := 0
+var observer_mode := false # Giai đoạn 5: Kingdom Observer Mode — toàn thế giới AI tự vận hành!
+
+# Real-Time Clock
+var day := 1
+var month := 3
+var year := 1000
+var turn := 1 # Total months elapsed
+var season_idx := 0
+var paused := true
+var speed_idx := 2 # 1..5
+var _day_accum := 0.0
+var rng := RandomNumberGenerator.new()
+
+# Static metadata
+var continents: Array = []
+var kingdoms: Array = []
+var prov_cx: PackedFloat32Array
+var prov_cy: PackedFloat32Array
+var prov_terrain: PackedByteArray
+var prov_cont: PackedByteArray
+var prov_coastal: PackedByteArray
+var prov_loc: PackedByteArray
+var prov_names: PackedStringArray
+var prov_neighbors: Array = []
+var prov_sea: Array = []
+
+# Dynamic Province SoA (11.670+ tỉnh)
+var prov_owner: PackedInt32Array
+var prov_occupied_by: PackedInt32Array # -1 = không bị chiếm đóng, >=0 = kingdom đang chiếm đóng
+var prov_siege_pct: PackedFloat32Array # 0..100
+var prov_pop: PackedInt32Array
+var prov_prosperity: PackedFloat32Array
+var prov_unrest: PackedFloat32Array
+var prov_fort: PackedByteArray
+var prov_farm: PackedByteArray
+var prov_market: PackedByteArray
+var prov_flags: PackedByteArray # 0=Normal, 1=Revolt, 2=Occupied, 3=Battle
+
+# Dynamic Kingdom SoA (300+ quốc gia)
+var k_gold: PackedInt32Array
+var k_food: PackedInt32Array
+var k_iron: PackedInt32Array
+var k_manpower: PackedInt32Array
+var k_soldiers: PackedInt32Array # Đồng bộ tổng quân của các đạo quân
+var k_prov_count: PackedInt32Array
+var k_tax_level: PackedByteArray # 0..3
+var k_budget_goods: PackedFloat32Array # 0.0..0.30
+var k_budget_research: PackedFloat32Array # 0.0..0.30
+var k_legacy_pts: PackedFloat32Array
+var k_tech_level: PackedInt32Array
+var k_diplo_pts: PackedFloat32Array
+var k_vassal_of: PackedInt32Array # -1 = độc lập
+var k_culture: PackedByteArray
+var k_religion: PackedByteArray
+
+# Modular Phase 3–8 Subsystems (Đối Nội, Kinh tế, Vương triều 2D, Sự kiện/Timelapse, Mở rộng/Mod, Quản lý Tỉnh & Binh chủng)
+var pol_sys: PoliticsCivilWarSys
+var econ_sys: EconomyTradeSys
+var dyn_sys: DynastyCharSys
+var evt_sys: EventChronicleSys
+var exp_sys: ExpansionModSys
+var prov_sys: ProvinceDeepSys
+var mil_sys: MilitaryIdentitySys
+var infra_sys: InfraEnvSys
+var law_sys: NobleLawCrisisSys
+var bloc_sys: DiplomacyBlocSys
+var hist_sys: WorldHistoryObjSys
+var rel_sys: CharacterRelationshipSys
+var nar_sys: NarrativeDirectorSys
+var gov_sys: GovernanceCabinetSys
+var cmd_sys: MilitaryCommandSys
+var merit_sys: MeritocracyRankSys
+
+# Politics (4 Factions for Player & AI)
+var k_faction_loyalty: Array = [] # Array of [nobles, clergy, merchants, army]
+
+# Armies & Active 2-Line Battles
+var armies: Array = [] # Array of Dictionary
+var active_battles: Array = [] # Array of Dictionary
+var _next_army_id := 1
+
+# Border Cache (O(1) neighbor lookup for 300 AI!)
+var k_border_provs: Array = [] # Array of PackedInt32Array
+var k_adj_kingdoms: Array = [] # Array of PackedInt32Array
+
+# Sparse Diplomacy, Wars, Truces & Chronicle
+var sparse_diplomacy: Dictionary = {} # "a__b" -> {rel, status, trade, non_agg, def_pact, access, truce_until, war_score_a}
+var chronicle: Array = []
+var active_missions: Array = []
+var completed_missions: Array = []
+var last_turn_ms := 0.0
+var last_daily_ms := 0.0
+var _event_cooldown := 0
+
+func load_mega_world(seed_override: int = -1) -> bool:
+	var f := FileAccess.open(STATIC_PATH, FileAccess.READ)
+	if not f:
+		push_error("Cannot open " + STATIC_PATH)
+		return false
+	var data = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(data) != TYPE_DICTIONARY:
+		return false
+
+	map_width = int(data["map_width"])
+	map_height = int(data["map_height"])
+	province_count = int(data["province_count"])
+	kingdom_count = int(data["kingdom_count"])
+	continents = data["continents"]
+	kingdoms = data["kingdoms"]
+
+	var sd: int = int(data["seed"]) if seed_override < 0 else seed_override
+	rng.seed = sd
+
+	day = 1
+	month = 3
+	year = 1000
+	turn = 1
+	season_idx = 0
+	paused = true
+	speed_idx = 2
+	_day_accum = 0.0
+
+	var n := province_count + 1
+	prov_owner = PackedInt32Array(); prov_owner.resize(n)
+	prov_occupied_by = PackedInt32Array(); prov_occupied_by.resize(n); prov_occupied_by.fill(-1)
+	prov_siege_pct = PackedFloat32Array(); prov_siege_pct.resize(n)
+	prov_cx = PackedFloat32Array(); prov_cx.resize(n)
+	prov_cy = PackedFloat32Array(); prov_cy.resize(n)
+	prov_terrain = PackedByteArray(); prov_terrain.resize(n)
+	prov_cont = PackedByteArray(); prov_cont.resize(n)
+	prov_coastal = PackedByteArray(); prov_coastal.resize(n)
+	prov_loc = PackedByteArray(); prov_loc.resize(n)
+	prov_pop = PackedInt32Array(); prov_pop.resize(n)
+	prov_prosperity = PackedFloat32Array(); prov_prosperity.resize(n)
+	prov_unrest = PackedFloat32Array(); prov_unrest.resize(n)
+	prov_fort = PackedByteArray(); prov_fort.resize(n)
+	prov_farm = PackedByteArray(); prov_farm.resize(n)
+	prov_market = PackedByteArray(); prov_market.resize(n)
+	prov_flags = PackedByteArray(); prov_flags.resize(n)
+
+	var raw_own: Array = data["prov_owner"]
+	var raw_cx: Array = data["prov_cx"]
+	var raw_cy: Array = data["prov_cy"]
+	var raw_ter: Array = data["prov_terrain"]
+	var raw_con: Array = data["prov_cont"]
+	var raw_pop: Array = data["prov_pop"]
+	var raw_cst: Array = data["prov_coastal"]
+	var raw_loc: Array = data.get("prov_loc", [])
+	var raw_names: Array = data.get("prov_names", [])
+	prov_names = PackedStringArray(); prov_names.resize(n)
+	for i in range(1, n):
+		if i < raw_names.size() and String(raw_names[i]) != "":
+			prov_names[i] = String(raw_names[i])
+		else:
+			prov_names[i] = "%s %d" % [LOCATION_LABELS[int(raw_loc[i]) if i < raw_loc.size() else 3], i]
+	var raw_nbs: Array = data["prov_neighbors"]
+	var raw_sea: Array = data["prov_sea"]
+
+	prov_neighbors.clear(); prov_neighbors.resize(n)
+	prov_sea.clear(); prov_sea.resize(n)
+	prov_neighbors[0] = PackedInt32Array()
+	prov_sea[0] = PackedInt32Array()
+
+	k_prov_count = PackedInt32Array(); k_prov_count.resize(kingdom_count)
+	for i in range(1, n):
+		var own := int(raw_own[i])
+		prov_owner[i] = own
+		prov_cx[i] = float(raw_cx[i])
+		prov_cy[i] = float(raw_cy[i])
+		prov_terrain[i] = int(raw_ter[i])
+		prov_cont[i] = int(raw_con[i])
+		prov_pop[i] = int(raw_pop[i])
+		prov_coastal[i] = int(raw_cst[i])
+		prov_loc[i] = int(raw_loc[i]) if i < raw_loc.size() else 3
+		prov_prosperity[i] = 52.0 + float(i % 18)
+		prov_unrest[i] = 4.0 + float(i % 8)
+		prov_fort[i] = 2 if prov_loc[i] == 0 else (1 if prov_loc[i] in [4, 5] else 0)
+		prov_farm[i] = 1 if prov_loc[i] == 8 else 0
+		prov_market[i] = 1 if prov_loc[i] in [0, 1, 9] else 0
+		if own >= 0 and own < kingdom_count:
+			k_prov_count[own] += 1
+
+		var nb_arr := PackedInt32Array()
+		for nb in raw_nbs[i]:
+			nb_arr.append(int(nb))
+		prov_neighbors[i] = nb_arr
+
+		var s_arr := PackedInt32Array()
+		for sb in raw_sea[i]:
+			s_arr.append(int(sb))
+		prov_sea[i] = s_arr
+
+	k_gold = PackedInt32Array(); k_gold.resize(kingdom_count)
+	k_food = PackedInt32Array(); k_food.resize(kingdom_count)
+	k_iron = PackedInt32Array(); k_iron.resize(kingdom_count)
+	k_manpower = PackedInt32Array(); k_manpower.resize(kingdom_count)
+	k_soldiers = PackedInt32Array(); k_soldiers.resize(kingdom_count)
+	k_tax_level = PackedByteArray(); k_tax_level.resize(kingdom_count)
+	k_budget_goods = PackedFloat32Array(); k_budget_goods.resize(kingdom_count)
+	k_budget_research = PackedFloat32Array(); k_budget_research.resize(kingdom_count)
+	k_legacy_pts = PackedFloat32Array(); k_legacy_pts.resize(kingdom_count)
+	k_tech_level = PackedInt32Array(); k_tech_level.resize(kingdom_count)
+	k_diplo_pts = PackedFloat32Array(); k_diplo_pts.resize(kingdom_count)
+	k_vassal_of = PackedInt32Array(); k_vassal_of.resize(kingdom_count); k_vassal_of.fill(-1)
+	k_culture = PackedByteArray(); k_culture.resize(kingdom_count)
+	k_religion = PackedByteArray(); k_religion.resize(kingdom_count)
+	k_faction_loyalty.clear(); k_faction_loyalty.resize(kingdom_count)
+
+	armies.clear()
+	active_battles.clear()
+	_next_army_id = 1
+
+	for k in range(kingdom_count):
+		var pc := k_prov_count[k]
+		var c_idx := int(kingdoms[k]["continent"])
+		k_gold[k] = 320 + pc * 18
+		k_food[k] = 420 + pc * 24
+		k_iron[k] = 110 + pc * 6
+		k_manpower[k] = 500 + pc * 40
+		k_tax_level[k] = 1
+		k_budget_goods[k] = 0.12
+		k_budget_research[k] = 0.10
+		k_legacy_pts[k] = 15.0
+		k_tech_level[k] = 1
+		k_diplo_pts[k] = 10.0
+		k_culture[k] = c_idx % 7
+		k_religion[k] = (c_idx + (1 if (k % 5 == 0) else 0)) % 7
+		k_faction_loyalty[k] = [65.0, 65.0, 65.0, 68.0]
+
+		# Khởi tạo Đạo Quân thật đặt tại Thủ đô cho mọi quốc gia!
+		var cap_pid := int(kingdoms[k]["capital_idx"])
+		var base_inf := 250 + pc * 12
+		var base_cav := 80 + pc * 4
+		var base_arc := 100 + pc * 5
+		var base_sg := 40 + pc * 2
+		_spawn_army(k, cap_pid, base_inf, base_cav, base_arc, base_sg, "Thống Soái", 2 + (k % 4), 2 + ((k + 2) % 4))
+
+	_sync_kingdom_soldiers()
+	rebuild_border_cache()
+	_init_missions()
+
+	pol_sys = PoliticsCivilWarSys.new()
+	pol_sys.init_for_world(self)
+	econ_sys = EconomyTradeSys.new()
+	econ_sys.init_for_world(self)
+	dyn_sys = DynastyCharSys.new()
+	dyn_sys.init_for_world(self)
+	_bind_vietnamese_generals_to_armies()
+	evt_sys = EventChronicleSys.new()
+	evt_sys.init_for_world(self)
+	exp_sys = ExpansionModSys.new()
+	exp_sys.init_for_world(self)
+	prov_sys = ProvinceDeepSys.new()
+	prov_sys.init_for_world(self)
+	mil_sys = MilitaryIdentitySys.new()
+	mil_sys.init_for_world(self)
+	infra_sys = InfraEnvSys.new()
+	infra_sys.init_for_world(self)
+	law_sys = NobleLawCrisisSys.new()
+	law_sys.init_for_world(self)
+	bloc_sys = DiplomacyBlocSys.new()
+	bloc_sys.init_for_world(self)
+	hist_sys = WorldHistoryObjSys.new()
+	hist_sys.init_for_world(self)
+	rel_sys = CharacterRelationshipSys.new()
+	rel_sys.init_for_world(self)
+	nar_sys = NarrativeDirectorSys.new()
+	nar_sys.init_for_world(self)
+	gov_sys = GovernanceCabinetSys.new()
+	gov_sys.init_for_world(self)
+	cmd_sys = MilitaryCommandSys.new()
+	cmd_sys.init_for_world(self)
+	merit_sys = MeritocracyRankSys.new()
+	merit_sys.init_for_world(self)
+
+	sparse_diplomacy.clear()
+	chronicle = [
+		"Ngày 1 %s, Năm 1000: Khởi nguyên Đại Thế Giới (%d Vương quốc · %d Tỉnh · %d Đại lục)." % [
+			MONTH_NAMES[month], kingdom_count, province_count, continents.size()
+		]
+	]
+	loaded = true
+	lut_dirty.emit()
+	state_updated.emit()
+	return true
+
+func _init_missions() -> void:
+	completed_missions.clear()
+	active_missions = [
+		{"id": "m_econ", "title": "Củng Cố Quốc Khố", "desc": "Nâng 2 công trình (Nông trang/Thương điếm/Pháo đài) để phát triển kinh tế.", "reward_gold": 250, "reward_legacy": 15.0, "progress": 0, "goal": 2},
+		{"id": "m_army", "title": "Chấn Chỉnh Quân Lực", "desc": "Tuyển thêm trung đoàn để đạt tổng quân lực ≥ 1.800 lính.", "reward_gold": 300, "reward_legacy": 20.0, "progress": 0, "goal": 1800},
+		{"id": "m_conq", "title": "Mở Mang Bờ Cõi", "desc": "Chiếm đóng hoặc sáp nhập ít nhất 2 tỉnh từ một quốc gia đối địch.", "reward_gold": 450, "reward_legacy": 30.0, "progress": 0, "goal": 2},
+		{"id": "m_peace", "title": "Hội Nghị Hòa Bình", "desc": "Ký kết thành công 1 bản Hòa ước sau chiến tranh.", "reward_gold": 500, "reward_legacy": 40.0, "progress": 0, "goal": 1},
+	]
+
+func _check_missions() -> void:
+	var pk := player_kingdom_idx
+	for i in range(active_missions.size() - 1, -1, -1):
+		var m: Dictionary = active_missions[i]
+		if m["id"] == "m_army":
+			m["progress"] = k_soldiers[pk]
+		if int(m["progress"]) >= int(m["goal"]):
+			k_gold[pk] += int(m["reward_gold"])
+			k_legacy_pts[pk] += float(m["reward_legacy"])
+			_log("HOÀN THÀNH MỤC TIÊU '%s': Nhận +%d Vàng và +%.0f Di Sản!" % [m["title"], int(m["reward_gold"]), float(m["reward_legacy"])])
+			completed_missions.append(m["id"])
+			active_missions.remove_at(i)
+
+func _advance_mission(mid: String, delta_val: int = 1) -> void:
+	for m in active_missions:
+		if m["id"] == mid:
+			m["progress"] = int(m["progress"]) + delta_val
+			_check_missions()
+			return
+
+func _bind_vietnamese_generals_to_armies() -> void:
+	if not dyn_sys:
+		return
+	# Tìm Thống Soái (role == 5) thật của từng quốc gia để gán vào Đạo quân khởi đầu (100% tên Việt & Avatar 2D riêng!)
+	var marshal_by_k: Dictionary = {}
+	for cid in range(dyn_sys.char_count):
+		if dyn_sys.c_alive[cid] == 1 and dyn_sys.c_role[cid] == 5:
+			var ck := dyn_sys.c_kid[cid]
+			if not marshal_by_k.has(ck):
+				marshal_by_k[ck] = cid
+	for a in armies:
+		var own := int(a["owner"])
+		var gcid := int(marshal_by_k.get(own, -1))
+		if gcid >= 0 and gcid < dyn_sys.char_count:
+			var st := DynastyCharSys.unpack_stats(dyn_sys.c_stats[gcid])
+			a["general_cid"] = gcid
+			a["general_name"] = dyn_sys.c_name[gcid]
+			a["general_atk"] = maxi(2, st[1])
+			a["general_def"] = maxi(2, (st[0] + st[1]) / 2)
+
+func _pick_free_general_for_kingdom(kid: int) -> Dictionary:
+	if not dyn_sys:
+		return {"cid": -1, "name": "Tướng Quân", "atk": 3, "def": 3}
+	var used_cids: Dictionary = {}
+	for a in armies:
+		if int(a["owner"]) == kid and int(a.get("general_cid", -1)) >= 0:
+			used_cids[int(a["general_cid"])] = true
+	var officers := dyn_sys.get_kingdom_officers(kid)
+	for cid in officers:
+		if not used_cids.has(cid):
+			var st := DynastyCharSys.unpack_stats(dyn_sys.c_stats[cid])
+			return {"cid": cid, "name": dyn_sys.c_name[cid], "atk": maxi(2, st[1]), "def": maxi(2, (st[0] + st[1]) / 2)}
+	if not officers.is_empty():
+		var cid := officers[0]
+		var st := DynastyCharSys.unpack_stats(dyn_sys.c_stats[cid])
+		return {"cid": cid, "name": dyn_sys.c_name[cid], "atk": maxi(2, st[1]), "def": maxi(2, (st[0] + st[1]) / 2)}
+	return {"cid": -1, "name": "Tướng Quân", "atk": 3, "def": 3}
+
+func _spawn_army(kid: int, pid: int, inf: int, cav: int, arc: int, siege: int, gname: String = "Tướng Quân", gatk: int = 2, gdef: int = 2, gcid: int = -1) -> Dictionary:
+	var a := {
+		"id": _next_army_id,
+		"owner": kid,
+		"pid": pid,
+		"target_pid": -1,
+		"path": PackedInt32Array(),
+		"move_prog": 0.0,
+		"inf": inf,
+		"cav": cav,
+		"arc": arc,
+		"siege": siege,
+		"morale": 100.0,
+		"auto_ai": false,
+		"retreating": false,
+		"general_cid": gcid,
+		"general_name": gname,
+		"general_atk": gatk,
+		"general_def": gdef,
+	}
+	_next_army_id += 1
+	armies.append(a)
+	return a
+
+static func get_army_total(a: Dictionary) -> int:
+	return int(a["inf"]) + int(a["cav"]) + int(a["arc"]) + int(a["siege"])
+
+func get_army_by_id(aid: int) -> Dictionary:
+	for a in armies:
+		if int(a["id"]) == aid:
+			return a
+	return {}
+
+func get_armies_of_kingdom(kid: int) -> Array:
+	var out := []
+	for a in armies:
+		if int(a["owner"]) == kid and get_army_total(a) > 0:
+			out.append(a)
+	return out
+
+func _sync_kingdom_soldiers() -> void:
+	k_soldiers.fill(0)
+	for a in armies:
+		var own := int(a["owner"])
+		if own >= 0 and own < kingdom_count:
+			k_soldiers[own] += get_army_total(a)
+
+## Xây Border Cache O(N) (< 1 ms) giúp 300 AI nhìn thấy 100% biên giới & nước láng giềng thật!
+func rebuild_border_cache() -> void:
+	k_border_provs.clear(); k_border_provs.resize(kingdom_count)
+	k_adj_kingdoms.clear(); k_adj_kingdoms.resize(kingdom_count)
+	var adj_sets: Array = []
+	adj_sets.resize(kingdom_count)
+	for k in range(kingdom_count):
+		k_border_provs[k] = PackedInt32Array()
+		adj_sets[k] = {}
+
+	for pid in range(1, province_count + 1):
+		var own := prov_owner[pid]
+		if own < 0 or own >= kingdom_count:
+			continue
+		var is_border := false
+		for nb in prov_neighbors[pid]:
+			var nb_own := prov_owner[nb]
+			if nb_own != own and nb_own >= 0 and nb_own < kingdom_count:
+				is_border = true
+				adj_sets[own][nb_own] = true
+		if is_border:
+			var bp: PackedInt32Array = k_border_provs[own]
+			bp.append(pid)
+			k_border_provs[own] = bp
+
+	for k in range(kingdom_count):
+		var ak := PackedInt32Array()
+		for other_k in adj_sets[k].keys():
+			ak.append(int(other_k))
+		k_adj_kingdoms[k] = ak
+
+# ==============================================================================
+# REAL-TIME WITH PAUSE CLOCK (1x..5x + Daily / Monthly / Seasonal / Yearly)
+# ==============================================================================
+func toggle_pause() -> void:
+	paused = not paused
+	state_updated.emit()
+
+func set_speed(idx: int) -> void:
+	speed_idx = clamp(idx, 1, 5)
+	state_updated.emit()
+
+func get_date_string() -> String:
+	return "%d %s, %d" % [day, MONTH_NAMES[month], year]
+
+func advance_realtime(delta: float) -> void:
+	if not loaded or paused:
+		return
+	var dps: float = SPEED_DAYS_PER_SEC[clamp(speed_idx, 0, 5)]
+	_day_accum += delta * dps
+	var steps := 0
+	while _day_accum >= 1.0 and steps < 4:
+		_day_accum -= 1.0
+		step_day()
+		steps += 1
+
+func get_province_name(pid: int) -> String:
+	if pid > 0 and pid < prov_names.size() and prov_names[pid] != "":
+		return prov_names[pid]
+	return "Vùng Đất %d" % pid
+
+func step_day() -> void:
+	var t0 := Time.get_ticks_usec()
+	day += 1
+	var lut_changed := false
+	if prov_sys:
+		prov_sys.daily_tick(self)
+	if hist_sys:
+		hist_sys.daily_tick(self)
+	if cmd_sys:
+		cmd_sys.daily_tick(self)
+
+	# 1. Di chuyển Đạo quân, Vây thành & Khởi phát Chiến trận 2 tuyến
+	lut_changed = _process_armies_daily() or lut_changed
+	# 2. Xử lý các trận đánh 2 tuyến đang diễn ra
+	lut_changed = _process_battles_daily() or lut_changed
+
+	if day > 30:
+		day = 1
+		month += 1
+		if month > 12:
+			month = 1
+			year += 1
+			_step_year()
+		season_idx = ((month - 3 + 12) % 12) / 3
+		_step_month()
+		if month in [3, 6, 9, 12]:
+			_step_season()
+		lut_changed = true
+
+	last_daily_ms = float(Time.get_ticks_usec() - t0) / 1000.0
+	if lut_changed:
+		lut_dirty.emit()
+	day_passed.emit()
+
+# Cho phép nút Tua 1 Tháng hoặc bài test tự động gọi nhanh
+func end_turn() -> void:
+	var t0 := Time.get_ticks_usec()
+	for _d in range(30):
+		step_day()
+	last_turn_ms = float(Time.get_ticks_usec() - t0) / 1000.0
+	state_updated.emit()
+
+# ==============================================================================
+# MILITARY ENGINE: RECRUIT, A* MARCHING, AUTO-ARMY, 2-LINE COMBAT, SIEGE
+# ==============================================================================
+func recruit_regiment(kid: int, pid: int, unit_type: String, batches: int = 1) -> Dictionary:
+	if not UNIT_COSTS.has(unit_type):
+		return {"ok": false, "msg": "Binh chủng không hợp lệ."}
+	if pid <= 0 or pid > province_count or prov_owner[pid] != kid or prov_occupied_by[pid] >= 0:
+		return {"ok": false, "msg": "Chỉ tuyển quân tại tỉnh tự do thuộc lãnh thổ của bạn."}
+	var u: Dictionary = UNIT_COSTS[unit_type]
+	var cg := int(u["gold"]) * batches
+	var ci := int(u["iron"]) * batches
+	var cm := int(u["mp"]) * batches
+	if k_gold[kid] < cg or k_iron[kid] < ci or k_manpower[kid] < cm:
+		return {"ok": false, "msg": "Thiếu tài nguyên (Cần %d Vàng, %d Sắt, %d Nhân lực)." % [cg, ci, cm]}
+
+	k_gold[kid] -= cg
+	k_iron[kid] -= ci
+	k_manpower[kid] -= cm
+
+	# Gộp vào đạo quân đang đóng tại tỉnh đó nếu có
+	var merged := false
+	for a in armies:
+		if int(a["owner"]) == kid and int(a["pid"]) == pid and PackedInt32Array(a["path"]).is_empty():
+			a[unit_type] = int(a[unit_type]) + cm
+			a["morale"] = minf(100.0, float(a["morale"]) + 6.0)
+			merged = true
+			break
+	if not merged:
+		var ginfo := _pick_free_general_for_kingdom(kid)
+		var a := _spawn_army(kid, pid, cm if unit_type == "inf" else 0, cm if unit_type == "cav" else 0, cm if unit_type == "arc" else 0, cm if unit_type == "siege" else 0, String(ginfo["name"]), int(ginfo["atk"]), int(ginfo["def"]), int(ginfo["cid"]))
+		if kid == player_kingdom_idx:
+			a["auto_ai"] = false
+
+	_sync_kingdom_soldiers()
+	if kid == player_kingdom_idx:
+		_check_missions()
+	state_updated.emit()
+	return {"ok": true, "msg": "Đã tuyển +%d %s tại Tỉnh #%d!" % [cm, u["label"], pid]}
+
+func order_army_move(army_id: int, dest_pid: int) -> Dictionary:
+	var a := get_army_by_id(army_id)
+	if a.is_empty():
+		return {"ok": false, "msg": "Không tìm thấy đạo quân."}
+	if dest_pid <= 0 or dest_pid > province_count:
+		return {"ok": false, "msg": "Tỉnh đích không hợp lệ."}
+	var own := int(a["owner"])
+	var dest_own := prov_owner[dest_pid]
+	if dest_own != own:
+		var d := get_diplo(own, dest_own)
+		if String(d["status"]) != "WAR" and not bool(d.get("access", false)) and k_vassal_of[dest_own] != own:
+			return {"ok": false, "need_war": true, "target_k": dest_own, "msg": "Chưa có chiến tranh hoặc quyền qua đường với %s!" % kingdoms[dest_own]["title"]}
+
+	var p := find_path_array(int(a["pid"]), dest_pid, 1800)
+	if p.size() <= 1:
+		return {"ok": false, "msg": "Không tìm thấy đường hành quân tới Tỉnh #%d." % dest_pid}
+	a["path"] = p.slice(1)
+	a["target_pid"] = dest_pid
+	a["move_prog"] = 0.0
+	state_updated.emit()
+	return {"ok": true, "msg": "Đạo quân đang hành quân tới Tỉnh #%d (%d chặng)." % [dest_pid, a["path"].size()]}
+
+func toggle_army_auto(army_id: int) -> bool:
+	var a := get_army_by_id(army_id)
+	if a.is_empty():
+		return false
+	a["auto_ai"] = not bool(a["auto_ai"])
+	state_updated.emit()
+	return bool(a["auto_ai"])
+
+func _is_in_battle(aid: int) -> bool:
+	for b in active_battles:
+		if int(b["atk_id"]) == aid or int(b["def_id"]) == aid:
+			return true
+	return false
+
+func _process_armies_daily() -> bool:
+	var lut_changed := false
+	for i in range(armies.size() - 1, -1, -1):
+		var a: Dictionary = armies[i]
+		if get_army_total(a) <= 0:
+			armies.remove_at(i)
+			continue
+		var aid := int(a["id"])
+		if _is_in_battle(aid):
+			continue
+		var own := int(a["owner"])
+		var cur_pid := int(a["pid"])
+		var is_ret := bool(a.get("retreating", false))
+		var path: PackedInt32Array = a["path"]
+
+		# Auto-Army AI (chạy 5 ngày/lần — không can thiệp khi đang tháo chạy cờ trắng!)
+		if not is_ret and path.is_empty() and (bool(a["auto_ai"]) or own != player_kingdom_idx) and ((day + aid) % 5 == 0):
+			_assign_auto_army_target(a)
+			path = a["path"]
+
+		# Di chuyển theo đường A*
+		if not path.is_empty():
+			var next_pid := path[0]
+			var ter := prov_terrain[next_pid]
+			var speed := 0.24 # ~4 ngày/tỉnh ở đồng bằng
+			if ter == 2 or ter == 5:
+				speed = 0.14 # Núi chậm hơn
+			elif int(a["cav"]) > int(a["inf"]):
+				speed = 0.30
+			if season_idx == 3:
+				speed *= 0.72 # Mùa đông hành quân chậm
+			if is_ret:
+				speed *= 1.55 # Tháo chạy cờ trắng tốc độ cao về hậu phương
+			a["move_prog"] = float(a["move_prog"]) + speed
+			if float(a["move_prog"]) >= 1.0:
+				a["move_prog"] = 0.0
+				a["pid"] = next_pid
+				path = path.slice(1)
+				a["path"] = path
+				cur_pid = next_pid
+				if is_ret and path.is_empty():
+					a["retreating"] = false
+					a["morale"] = maxf(float(a["morale"]), 35.0)
+					is_ret = false
+
+				# Kiểm tra chạm trán đạo quân địch tại tỉnh vừa bước vào (miễn chạm trán khi đang tháo chạy cờ trắng!)
+				if not is_ret:
+					for other in armies:
+						var o_own := int(other["owner"])
+						if o_own != own and int(other["pid"]) == cur_pid and get_army_total(other) > 0 and not _is_in_battle(int(other["id"])) and not bool(other.get("retreating", false)):
+							if is_at_war(own, o_own):
+								_start_battle(a, other, cur_pid)
+								lut_changed = true
+								break
+		else:
+			if is_ret:
+				a["retreating"] = false
+			# Đang đứng tại tỉnh -> Kiểm tra Vây thành tỉnh địch HOẶC Giải phóng tỉnh mình bị chiếm
+			var p_own := prov_owner[cur_pid]
+			var occ := prov_occupied_by[cur_pid]
+			if p_own == own and occ >= 0 and is_at_war(own, occ):
+				prov_siege_pct[cur_pid] = minf(100.0, prov_siege_pct[cur_pid] + 18.0)
+				if prov_siege_pct[cur_pid] >= 100.0:
+					prov_occupied_by[cur_pid] = -1
+					prov_siege_pct[cur_pid] = 0.0
+					prov_flags[cur_pid] = 0
+					if own == player_kingdom_idx:
+						war_banner_triggered.emit("GIẢI PHÓNG %s" % get_province_name(cur_pid).to_upper(), "Quân đoàn %s đã giành lại lãnh thổ!" % String(a["general_name"]), "WIN")
+					lut_changed = true
+			elif p_own != own and is_at_war(own, p_own) and occ != own:
+				var fort_div := 1.0 + float(prov_fort[cur_pid]) * 0.95
+				var siege_bonus := 1.0 + float(a["siege"]) / 160.0
+				prov_siege_pct[cur_pid] = minf(100.0, prov_siege_pct[cur_pid] + (14.0 * siege_bonus) / fort_div)
+				if prov_siege_pct[cur_pid] >= 100.0:
+					prov_occupied_by[cur_pid] = own
+					prov_siege_pct[cur_pid] = 0.0
+					prov_flags[cur_pid] = 2 # Occupied Stripes!
+					_add_war_battle_score(own, p_own, 12.0 if prov_loc[cur_pid] == 0 else 4.0)
+					if own == player_kingdom_idx:
+						_advance_mission("m_conq", 1)
+						_log("CHIẾM ĐÓNG: Quân đoàn %s đã hạ thành %s (%s)!" % [String(a["general_name"]), get_province_name(cur_pid), kingdoms[p_own]["name"]])
+						war_banner_triggered.emit("HẠ THÀNH %s" % get_province_name(cur_pid).to_upper(), "Tướng %s đã chiếm đóng tỉnh của %s!" % [String(a["general_name"]), kingdoms[p_own]["name"]], "WIN")
+					elif p_own == player_kingdom_idx:
+						war_banner_triggered.emit("THẤT THỦ %s" % get_province_name(cur_pid).to_upper(), "Quân %s đã chiếm đóng lãnh thổ của ngài!" % kingdoms[own]["name"], "LOSS")
+					lut_changed = true
+			else:
+				# Nghỉ ngơi trên đất nhà -> hồi phục sĩ khí
+				if p_own == own and occ < 0:
+					a["morale"] = minf(100.0, float(a["morale"]) + 1.5)
+	return lut_changed
+
+func _assign_auto_army_target(a: Dictionary) -> void:
+	var own := int(a["owner"])
+	var enemies := get_war_enemies(own)
+	if enemies.is_empty():
+		return
+	var cur_pid := int(a["pid"])
+	# Nếu đang đứng ở tỉnh địch chưa chiếm -> ở lại vây thành
+	if prov_owner[cur_pid] != own and is_at_war(own, prov_owner[cur_pid]) and prov_occupied_by[cur_pid] != own:
+		return
+
+	# Tìm tỉnh địch gần nhất chưa bị chiếm đóng (hoặc giải phóng tỉnh nhà)
+	var best_pid := -1
+	var best_dist := 1e18
+	var cpos := Vector2(prov_cx[cur_pid], prov_cy[cur_pid])
+	for ek in enemies:
+		var bps: PackedInt32Array = k_border_provs[ek]
+		var lim := mini(bps.size(), 18)
+		for idx in range(lim):
+			var cand := bps[idx]
+			if prov_occupied_by[cand] == own:
+				continue
+			var d := cpos.distance_squared_to(Vector2(prov_cx[cand], prov_cy[cand]))
+			if d < best_dist:
+				best_dist = d
+				best_pid = cand
+		# Nếu biên giới đã chiếm hết, tiến đánh thẳng Thủ đô địch!
+		if best_pid < 0:
+			var ecap := int(kingdoms[ek]["capital_idx"])
+			if prov_occupied_by[ecap] != own:
+				best_pid = ecap
+
+	if best_pid > 0 and best_pid != cur_pid:
+		var p := find_path_array(cur_pid, best_pid, 600)
+		if p.size() > 1:
+			a["path"] = p.slice(1)
+			a["target_pid"] = best_pid
+
+func _order_shattered_retreat(loser_army: Dictionary, lose_k: int, battle_pid: int) -> void:
+	var cap_pid := int(kingdoms[lose_k]["capital_idx"])
+	var dest_pid := cap_pid
+	if dest_pid == battle_pid or prov_owner[dest_pid] != lose_k or prov_occupied_by[dest_pid] >= 0:
+		# Tìm tỉnh an toàn thuộc phe mình gần nhất để rút lui cờ trắng
+		for pid in range(1, province_count + 1):
+			if pid != battle_pid and prov_owner[pid] == lose_k and prov_occupied_by[pid] < 0:
+				dest_pid = pid
+				break
+	loser_army["retreating"] = true
+	loser_army["morale"] = 22.0
+	if dest_pid > 0 and dest_pid != battle_pid:
+		var p := find_path_array(battle_pid, dest_pid, 900)
+		if p.size() > 1:
+			loser_army["path"] = p.slice(1)
+			loser_army["target_pid"] = dest_pid
+			loser_army["move_prog"] = 0.0
+			return
+	# Nếu không có đường bộ (đảo), rút trực tiếp về tỉnh an toàn
+	loser_army["pid"] = dest_pid
+	loser_army["path"] = PackedInt32Array()
+	loser_army["retreating"] = false
+	loser_army["morale"] = 32.0
+
+func _start_battle(atk: Dictionary, def: Dictionary, pid: int) -> void:
+	prov_flags[pid] = 3
+	active_battles.append({
+		"pid": pid,
+		"atk_id": int(atk["id"]),
+		"def_id": int(def["id"]),
+		"atk_k": int(atk["owner"]),
+		"def_k": int(def["owner"]),
+		"atk_start": get_army_total(atk),
+		"def_start": get_army_total(def),
+		"days": 0,
+	})
+
+func _process_battles_daily() -> bool:
+	var lut_changed := false
+	for i in range(active_battles.size() - 1, -1, -1):
+		var b: Dictionary = active_battles[i]
+		var atk := get_army_by_id(int(b["atk_id"]))
+		var def := get_army_by_id(int(b["def_id"]))
+		var pid := int(b["pid"])
+		if atk.is_empty() or def.is_empty() or get_army_total(atk) <= 0 or get_army_total(def) <= 0:
+			prov_flags[pid] = 2 if prov_occupied_by[pid] >= 0 else 0
+			active_battles.remove_at(i)
+			lut_changed = true
+			continue
+
+		b["days"] = int(b["days"]) + 1
+		var ter := prov_terrain[pid]
+		var def_mult := 1.0 + (0.35 if ter == 2 else (0.20 if ter == 5 else (0.15 if ter == 1 else 0.0))) + float(prov_fort[pid]) * 0.20
+		var atk_mult := 1.0 + float(atk["general_atk"]) * 0.04 + float(k_tech_level[int(atk["owner"])]) * 0.05
+		def_mult += float(def["general_def"]) * 0.04 + float(k_tech_level[int(def["owner"])]) * 0.05
+		if season_idx == 3:
+			atk_mult *= 0.85
+
+		# 2-Line Frontline/Backline Combat Power
+		var atk_dmg := (float(atk["inf"]) * 0.032 + float(atk["cav"]) * 0.048 + float(atk["arc"]) * 0.042 + float(atk["siege"]) * 0.035) * atk_mult * (0.5 + float(atk["morale"]) / 200.0)
+		var def_dmg := (float(def["inf"]) * 0.034 + float(def["cav"]) * 0.044 + float(def["arc"]) * 0.045 + float(def["siege"]) * 0.030) * def_mult * (0.5 + float(def["morale"]) / 200.0)
+
+		_apply_2line_casualties(def, int(maxf(8.0, atk_dmg)))
+		_apply_2line_casualties(atk, int(maxf(8.0, def_dmg)))
+		def["morale"] = maxf(0.0, float(def["morale"]) - clampf(atk_dmg / maxf(10.0, float(get_army_total(def)) * 0.04), 3.0, 22.0))
+		atk["morale"] = maxf(0.0, float(atk["morale"]) - clampf(def_dmg / maxf(10.0, float(get_army_total(atk)) * 0.04), 3.0, 22.0))
+
+		var atk_tot := get_army_total(atk)
+		var def_tot := get_army_total(def)
+		if atk_tot <= 0 or def_tot <= 0 or float(atk["morale"]) <= 5.0 or float(def["morale"]) <= 5.0 or int(b["days"]) >= 10:
+			var atk_won := (atk_tot > 0 and float(atk["morale"]) > float(def["morale"])) or def_tot <= 0
+			var win_k := int(b["atk_k"]) if atk_won else int(b["def_k"])
+			var lose_k := int(b["def_k"]) if atk_won else int(b["atk_k"])
+			var loser_army := def if atk_won else atk
+			# Đạo quân thua bật Cờ Trắng tháo chạy về hậu phương (Shattered Retreat!)
+			if get_army_total(loser_army) > 25:
+				_order_shattered_retreat(loser_army, lose_k, pid)
+			else:
+				loser_army["inf"] = 0; loser_army["cav"] = 0; loser_army["arc"] = 0; loser_army["siege"] = 0
+			_add_war_battle_score(win_k, lose_k, 10.0)
+			k_gold[win_k] += 35
+
+			if win_k == player_kingdom_idx or lose_k == player_kingdom_idx:
+				var rep := {
+					"pid": pid, "prov_name": get_province_name(pid), "terrain": TERRAIN_LABELS[ter],
+					"winner": kingdoms[win_k]["title"], "loser": kingdoms[lose_k]["title"],
+					"player_won": (win_k == player_kingdom_idx),
+					"atk_name": kingdoms[int(b["atk_k"])]["name"], "def_name": kingdoms[int(b["def_k"])]["name"],
+					"atk_loss": int(b["atk_start"]) - atk_tot, "def_loss": int(b["def_start"]) - def_tot,
+					"atk_left": atk_tot, "def_left": def_tot,
+				}
+				battle_finished.emit(rep)
+				var btitle := ("ĐẠI THẮNG TẠI %s" % get_province_name(pid).to_upper()) if (win_k == player_kingdom_idx) else ("THẤT TRẬN TẠI %s" % get_province_name(pid).to_upper())
+				var bsub := "%s đánh bại %s (Quân thua tháo chạy cờ trắng)" % [kingdoms[win_k]["name"], kingdoms[lose_k]["name"]]
+				war_banner_triggered.emit(btitle, bsub, "WIN" if (win_k == player_kingdom_idx) else "LOSS")
+				_log("CHIẾN TRẬN %s: %s đánh bại %s!" % [get_province_name(pid), kingdoms[win_k]["name"], kingdoms[lose_k]["name"]])
+
+			prov_flags[pid] = 2 if prov_occupied_by[pid] >= 0 else 0
+			active_battles.remove_at(i)
+			_sync_kingdom_soldiers()
+			lut_changed = true
+	return lut_changed
+
+func _apply_2line_casualties(a: Dictionary, dmg: int) -> void:
+	# Tuyến trước (Bộ binh + Kỵ binh) chịu 80% sát thương trước khi chạm Tuyến sau (Cung thủ + Công thành)
+	var front := int(a["inf"]) + int(a["cav"])
+	if front > 0:
+		var f_hit := mini(front, int(dmg * 0.85))
+		var inf_share := int(round(float(f_hit) * float(a["inf"]) / float(front)))
+		var cav_share := f_hit - inf_share
+		a["inf"] = maxi(0, int(a["inf"]) - inf_share)
+		a["cav"] = maxi(0, int(a["cav"]) - cav_share)
+		dmg -= f_hit
+	if dmg > 0:
+		var back := int(a["arc"]) + int(a["siege"])
+		if back > 0:
+			var arc_share := int(round(float(dmg) * float(a["arc"]) / float(back)))
+			a["arc"] = maxi(0, int(a["arc"]) - arc_share)
+			a["siege"] = maxi(0, int(a["siege"]) - (dmg - arc_share))
+
+# ==============================================================================
+# TRANSPARENT MONTHLY ECONOMY, BUDGET SLIDERS & TECH/LEGACY
+# ==============================================================================
+func forecast_monthly_budget(kid: int) -> Dictionary:
+	var s_mod_food := 1.40 if season_idx == 2 else (0.60 if season_idx == 3 else 1.05)
+	var tax_rates := [0.09, 0.15, 0.23, 0.31]
+	var tax_r: float = tax_rates[k_tax_level[kid]]
+	var tech_mul := 1.0 + float(k_tech_level[kid] - 1) * 0.08
+
+	var tax_g := 0.0
+	var trade_g := 0.0
+	var food_net := 0.0
+	var iron_net := 0.0
+	var mp_net := 0.0
+
+	for pid in range(1, province_count + 1):
+		if prov_owner[pid] != kid or prov_occupied_by[pid] >= 0:
+			continue
+		var pop := float(prov_pop[pid])
+		var prs_mul := 0.65 + (prov_prosperity[pid] / 100.0) * 0.70
+		tax_g += (pop / 420.0) * tax_r * prs_mul * tech_mul
+		trade_g += float(prov_market[pid]) * 9.5 * prs_mul + (4.0 if prov_loc[pid] in [0, 6, 9] else 0.0)
+		food_net += (13.0 + float(prov_farm[pid]) * 16.0) * s_mod_food - (pop / 820.0)
+		iron_net += (4.0 if prov_terrain[pid] in [2, 5] else 1.0) + (3.0 if prov_loc[pid] == 7 else 0.0)
+		mp_net += pop / 520.0
+
+	# Thu/chi Triều cống Chư hầu
+	var vassal_g := 0.0
+	for other in range(kingdom_count):
+		if k_vassal_of[other] == kid and k_prov_count[other] > 0:
+			vassal_g += float(k_prov_count[other]) * 2.2
+	if k_vassal_of[kid] >= 0:
+		vassal_g -= (tax_g + trade_g) * 0.20
+
+	# Thưởng Hiệp ước Thương mại
+	var trade_pacts := 0
+	for key in sparse_diplomacy.keys():
+		if _key_has(key, kid) and bool(sparse_diplomacy[key].get("trade", false)):
+			trade_pacts += 1
+	trade_g *= (1.0 + minf(0.60, float(trade_pacts) * 0.12))
+
+	var gross_g := tax_g * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0) + trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0) + maxf(0.0, vassal_g)
+	var marshal_disc := 1.0 - (float(pol_sys.get_council_skill(1)) * 0.03 if (pol_sys and kid == player_kingdom_idx) else 0.0)
+	var army_upkeep := float(k_soldiers[kid]) * 0.045 * marshal_disc
+	var debt_interest := float(econ_sys.get_monthly_interest(kid)) if econ_sys else 0.0
+	var goods_cost := gross_g * k_budget_goods[kid]
+	var research_cost := gross_g * k_budget_research[kid]
+	var net_g := gross_g - army_upkeep - debt_interest - goods_cost - research_cost + minf(0.0, vassal_g)
+	var net_f := food_net - float(k_soldiers[kid]) * 0.028
+
+	return {
+		"tax_gold": int(round(tax_g * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0))),
+		"trade_gold": int(round(trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0))),
+		"vassal_gold": int(round(vassal_g)),
+		"army_upkeep": int(round(army_upkeep)),
+		"debt_interest": int(round(debt_interest)),
+		"goods_cost": int(round(goods_cost)),
+		"research_cost": int(round(research_cost)),
+		"net_gold": int(round(net_g)),
+		"net_food": int(round(net_f)),
+		"net_iron": int(round(iron_net)),
+		"net_manpower": int(round(mp_net)),
+		"net_legacy": snappedf(1.2 + research_cost * 0.05 + float(k_prov_count[kid]) * 0.04, 0.1),
+		"net_diplo": 1.5,
+		"is_famine": k_food[kid] <= 0 and net_f < 0.0,
+	}
+
+func set_budget_sliders(kid: int, goods_ratio: float, research_ratio: float) -> void:
+	k_budget_goods[kid] = clampf(goods_ratio, 0.0, 0.30)
+	k_budget_research[kid] = clampf(research_ratio, 0.0, 0.30)
+	state_updated.emit()
+
+func upgrade_technology(kid: int) -> Dictionary:
+	var cost := 35.0 + float(k_tech_level[kid]) * 25.0
+	if k_legacy_pts[kid] < cost:
+		return {"ok": false, "msg": "Cần %.0f điểm Di Sản/Công Nghệ." % cost}
+	k_legacy_pts[kid] -= cost
+	k_tech_level[kid] += 1
+	_log("CÔNG NGHỆ: %s đạt Công nghệ Cấp %d (+8%% Kinh tế & +5%% Sức chiến đấu)!" % [kingdoms[kid]["title"], k_tech_level[kid]])
+	state_updated.emit()
+	return {"ok": true, "msg": "Đã thăng cấp Công nghệ lên Cấp %d!" % k_tech_level[kid]}
+
+func build_in_province(pid: int, kind: String, kid: int = -1) -> String:
+	var k := player_kingdom_idx if kid < 0 else kid
+	if pid <= 0 or pid > province_count or prov_owner[pid] != k or prov_occupied_by[pid] >= 0:
+		return "Chỉ xây tại tỉnh tự do thuộc lãnh thổ của bạn."
+	if k_gold[k] < 90:
+		return "Thiếu Vàng (cần 90 Vàng)."
+	if kind == "farm" and prov_farm[pid] >= 5:
+		return "Nông trang đã đạt cấp tối đa (Cấp 5)."
+	if kind == "market" and prov_market[pid] >= 5:
+		return "Thương điếm đã đạt cấp tối đa (Cấp 5)."
+	if kind == "fort" and prov_fort[pid] >= 5:
+		return "Pháo đài đã đạt cấp tối đa (Cấp 5)."
+	k_gold[k] -= 90
+	if kind == "farm":
+		prov_farm[pid] += 1
+	elif kind == "market":
+		prov_market[pid] += 1
+	elif kind == "fort":
+		prov_fort[pid] += 1
+	if k == player_kingdom_idx:
+		_advance_mission("m_econ", 1)
+		_log("%s nâng cấp %s tại Tỉnh #%d." % [kingdoms[k]["name"], kind.to_upper(), pid])
+	state_updated.emit()
+	return "Đã nâng %s tại Tỉnh #%d!" % [kind.to_upper(), pid]
+
+# Gợi ý Top 5 tỉnh tốt nhất cho Macro Builder 1-Click
+func get_best_build_provinces(kid: int, kind: String, limit: int = 5) -> Array:
+	var out := []
+	for pid in range(1, province_count + 1):
+		if prov_owner[pid] != kid or prov_occupied_by[pid] >= 0:
+			continue
+		var lv := prov_farm[pid] if kind == "farm" else (prov_market[pid] if kind == "market" else prov_fort[pid])
+		if lv >= 5:
+			continue
+		var score := float(prov_pop[pid]) * 0.01 + (40.0 if (kind == "fort" and pid in k_border_provs[kid]) else 0.0) - float(lv) * 25.0
+		out.append({"pid": pid, "lv": lv, "score": score, "pop": prov_pop[pid], "loc": LOCATION_LABELS[prov_loc[pid]]})
+	out.sort_custom(func(a, b): return float(a["score"]) > float(b["score"]))
+	return out.slice(0, mini(limit, out.size()))
+
+# ==============================================================================
+# MONTHLY, SEASONAL & YEARLY TICKS + BORDER-AWARE AI
+# ==============================================================================
+func _step_month() -> void:
+	var s_mod_food := 1.40 if season_idx == 2 else (0.60 if season_idx == 3 else 1.05)
+	var tax_rates := [0.09, 0.15, 0.23, 0.31]
+	var tax_unrest := [-2.0, -0.4, 2.2, 5.2]
+
+	var k_g_d := PackedFloat32Array(); k_g_d.resize(kingdom_count)
+	var k_f_d := PackedFloat32Array(); k_f_d.resize(kingdom_count)
+	var k_i_d := PackedFloat32Array(); k_i_d.resize(kingdom_count)
+	var k_mp_d := PackedFloat32Array(); k_mp_d.resize(kingdom_count)
+
+	for pid in range(1, province_count + 1):
+		var k := prov_owner[pid]
+		if k < 0 or k >= kingdom_count:
+			continue
+		var occ := prov_occupied_by[pid]
+		var pop := prov_pop[pid]
+		var tax_i := k_tax_level[k]
+		var prs := prov_prosperity[pid]
+		var unr := prov_unrest[pid]
+
+		if occ < 0:
+			var prs_mul := 0.65 + (prs / 100.0) * 0.70
+			var tech_mul := 1.0 + float(k_tech_level[k] - 1) * 0.08
+			k_g_d[k] += (float(pop) / 420.0) * tax_rates[tax_i] * prs_mul * tech_mul + float(prov_market[pid]) * 9.5 * prs_mul
+			k_f_d[k] += (13.0 + float(prov_farm[pid]) * 16.0) * s_mod_food - (float(pop) / 820.0)
+			k_i_d[k] += (4.0 if prov_terrain[pid] in [2, 5] else 1.0)
+			k_mp_d[k] += float(pop) / 520.0
+			# Thịnh vượng biến động thật!
+			var prs_delta := (k_budget_goods[k] * 14.0) - (float(tax_i) * 0.65)
+			prov_prosperity[pid] = clampf(prs + prs_delta, 10.0, 100.0)
+		else:
+			prov_prosperity[pid] = maxf(10.0, prs - 2.5)
+
+		var famine_pen := 4.5 if k_food[k] <= 0 else 0.0
+		unr = clampf(unr + tax_unrest[tax_i] + famine_pen - float(prov_fort[pid]) * 0.6, 0.0, 100.0)
+		prov_unrest[pid] = unr
+		if occ < 0 and prov_flags[pid] != 3:
+			prov_flags[pid] = 1 if unr >= 75.0 else 0
+		var pop_rate := -0.012 if k_food[k] <= 0 else (0.004 + k_budget_goods[k] * 0.025)
+		prov_pop[pid] = maxi(1200, pop + int(float(pop) * pop_rate))
+
+	_sync_kingdom_soldiers()
+	var player_cont := int(kingdoms[player_kingdom_idx]["continent"])
+
+	for k in range(kingdom_count):
+		if k_prov_count[k] <= 0:
+			continue
+		var eff := pol_sys.get_tax_efficiency_mult(k) if pol_sys else 1.0
+		var tr_extra := econ_sys.k_trade_value[k] if (econ_sys and k < econ_sys.k_trade_value.size()) else 0.0
+		var gross := k_g_d[k] * eff + tr_extra
+		var upkeep := float(k_soldiers[k]) * 0.045
+		var net_g := gross * (1.0 - k_budget_goods[k] - k_budget_research[k]) - upkeep
+		k_gold[k] = maxi(0, k_gold[k] + int(round(net_g)))
+		k_food[k] = maxi(0, k_food[k] + int(round(k_f_d[k] - float(k_soldiers[k]) * 0.028)))
+		k_iron[k] = maxi(0, k_iron[k] + int(round(k_i_d[k])))
+		k_manpower[k] = clampi(k_manpower[k] + int(round(k_mp_d[k])), 0, k_prov_count[k] * 700)
+		k_legacy_pts[k] += 1.2 + (gross * k_budget_research[k]) * 0.05 + float(k_prov_count[k]) * 0.04
+		k_diplo_pts[k] = minf(100.0, k_diplo_pts[k] + 1.5)
+
+		# Hết lương / hết vàng làm sụt sĩ khí đạo quân thật!
+		if k_food[k] <= 0 or k_gold[k] <= 0:
+			for a in armies:
+				if int(a["owner"]) == k:
+					a["morale"] = maxf(15.0, float(a["morale"]) - 12.0)
+
+		if k == player_kingdom_idx:
+			_check_missions()
+			if not (observer_mode or (evt_sys and evt_sys.observer_mode)):
+				continue
+
+		# Tiered AI 3 hạng dùng CHUNG hệ thống Đạo quân, Công trình & Ngoại giao!
+		var is_t1: bool = (k_prov_count[k] >= 52) or is_at_war(player_kingdom_idx, k) or (k in k_adj_kingdoms[player_kingdom_idx])
+		var is_t2 := (int(kingdoms[k]["continent"]) == player_cont) and ((k + turn) % 2 == 0)
+		var is_t3 := ((k + turn) % 4 == 0)
+		if not (is_t1 or is_t2 or is_t3):
+			continue
+		_run_ai_month(k, is_t1)
+
+	if econ_sys:
+		econ_sys.step_month(self)
+	if infra_sys:
+		infra_sys.monthly_tick(self)
+	if pol_sys:
+		pol_sys.step_month(self)
+	if prov_sys:
+		prov_sys.monthly_tick(self)
+	if law_sys:
+		law_sys.monthly_tick(self)
+	if nar_sys:
+		nar_sys.monthly_tick(self, true)
+	if gov_sys:
+		gov_sys.monthly_tick(self)
+	if cmd_sys:
+		cmd_sys.monthly_tick(self)
+
+	turn += 1
+	state_updated.emit()
+
+func _run_ai_month(k: int, is_t1: bool) -> void:
+	# 1. Điều chỉnh thuế & xây dựng công trình thật
+	k_tax_level[k] = 2 if k_gold[k] < 140 else (0 if k_gold[k] > 1100 else 1)
+	if k_gold[k] > 320 and rng.randf() < 0.35:
+		var cap := int(kingdoms[k]["capital_idx"])
+		build_in_province(cap, "market" if k_gold[k] < 600 else "farm", k)
+
+	# 2. Tuyển quân thật qua recruit_regiment()
+	if k_gold[k] > 260 and k_manpower[k] > 220 and k_soldiers[k] < k_prov_count[k] * 55:
+		var cap := int(kingdoms[k]["capital_idx"])
+		var ukeys := ["inf", "inf", "arc", "cav", "siege"]
+		recruit_regiment(k, cap, ukeys[rng.randi() % ukeys.size()], 1)
+
+	# 3. Nếu đang chiến tranh -> kiểm tra cầu hòa khi thua nặng
+	var enemies := get_war_enemies(k)
+	if not enemies.is_empty():
+		for ek in enemies:
+			var ws := get_war_score(ek, k) # Điểm của đối thủ trước AI
+			if ws >= 42.0:
+				var occ_list := get_occupied_provinces(ek, k)
+				if ek == player_kingdom_idx:
+					peace_offer_received.emit({"from_k": k, "war_score": ws, "occupied_pids": occ_list})
+				else:
+					sign_peace_treaty(ek, k, occ_list.slice(0, mini(4, occ_list.size())), false, mini(200, k_gold[k] / 2))
+				break
+		return
+
+	# 4. Tìm láng giềng yếu hơn qua Border Cache thật để tuyên chiến!
+	var adjs: PackedInt32Array = k_adj_kingdoms[k]
+	if adjs.is_empty() or k_soldiers[k] < 650:
+		return
+	if rng.randf() < (0.06 if is_t1 else 0.02):
+		var target_k := adjs[rng.randi() % adjs.size()]
+		if target_k != k and k_prov_count[target_k] > 1 and not has_truce(k, target_k):
+			var d := get_diplo(k, target_k)
+			if String(d["status"]) == "NEUTRAL" and not bool(d.get("non_agg", false)):
+				if k_soldiers[k] > int(float(k_soldiers[target_k]) * 1.15):
+					declare_war(k, target_k)
+
+func _step_season() -> void:
+	_event_cooldown = maxi(0, _event_cooldown - 1)
+	if _event_cooldown <= 0 and rng.randf() < 0.65:
+		_event_cooldown = 1
+		if evt_sys:
+			evt_sys.step_season(self)
+		else:
+			_trigger_contextual_royal_event()
+
+func _step_year() -> void:
+	if dyn_sys:
+		dyn_sys.step_year(self)
+	if bloc_sys:
+		bloc_sys.yearly_tick(self)
+	if hist_sys:
+		hist_sys.evaluate_victory_progress(self, player_kingdom_idx)
+	if rel_sys:
+		rel_sys.yearly_tick()
+	if exp_sys:
+		exp_sys.step_year(self)
+	if evt_sys:
+		evt_sys.record_yearly_snapshot(self)
+	var top := get_top_great_powers(1)
+	if not top.is_empty():
+		_log("Năm %d bắt đầu! Top 1 Cường quốc: %s (%d nhân vật sống toàn cầu)." % [year, kingdoms[int(top[0]["idx"])]["title"], dyn_sys.alive_count if dyn_sys else 0])
+
+# ==============================================================================
+# DIPLOMACY ENGINE & PEACE CONFERENCE (WARSCORE SHOP)
+# ==============================================================================
+func _dkey(a: int, b: int) -> String:
+	return ("%d__%d" % [a, b]) if a < b else ("%d__%d" % [b, a])
+
+func _key_has(key: String, kid: int) -> bool:
+	var parts := key.split("__")
+	return parts.size() == 2 and (int(parts[0]) == kid or int(parts[1]) == kid)
+
+func get_diplo(a: int, b: int) -> Dictionary:
+	if a == b:
+		return {"rel": 100, "status": "SELF", "trade": false, "non_agg": false, "def_pact": false, "access": false, "truce_until": 0, "ws_low": 0.0}
+	return sparse_diplomacy.get(_dkey(a, b), {"rel": 0, "status": "NEUTRAL", "trade": false, "non_agg": false, "def_pact": false, "access": false, "truce_until": 0, "ws_low": 0.0})
+
+func _save_diplo(a: int, b: int, d: Dictionary) -> void:
+	if a == b:
+		return
+	sparse_diplomacy[_dkey(a, b)] = d
+
+func is_at_war(a: int, b: int) -> bool:
+	return a != b and String(get_diplo(a, b)["status"]) == "WAR"
+
+func has_truce(a: int, b: int) -> bool:
+	return turn < int(get_diplo(a, b).get("truce_until", 0))
+
+func get_war_enemies(kid: int) -> Array[int]:
+	var out: Array[int] = []
+	for key in sparse_diplomacy.keys():
+		var d: Dictionary = sparse_diplomacy[key]
+		if String(d["status"]) != "WAR":
+			continue
+		var parts: PackedStringArray = String(key).split("__")
+		var a := int(parts[0])
+		var b := int(parts[1])
+		if a == kid:
+			out.append(b)
+		elif b == kid:
+			out.append(a)
+	return out
+
+func get_occupied_provinces(occupier_k: int, victim_k: int) -> Array[int]:
+	var out: Array[int] = []
+	for pid in range(1, province_count + 1):
+		if prov_owner[pid] == victim_k and prov_occupied_by[pid] == occupier_k:
+			out.append(pid)
+	return out
+
+func _add_war_battle_score(win_k: int, lose_k: int, pts: float) -> void:
+	var d := get_diplo(win_k, lose_k).duplicate()
+	var sign_dir := 1.0 if win_k < lose_k else -1.0
+	d["ws_low"] = clampf(float(d.get("ws_low", 0.0)) + pts * sign_dir, -100.0, 100.0)
+	_save_diplo(win_k, lose_k, d)
+
+func get_war_score(k_perspective: int, enemy_k: int) -> float:
+	var d := get_diplo(k_perspective, enemy_k)
+	var base := float(d.get("ws_low", 0.0)) * (1.0 if k_perspective < enemy_k else -1.0)
+	var my_occ := get_occupied_provinces(k_perspective, enemy_k).size()
+	var en_occ := get_occupied_provinces(enemy_k, k_perspective).size()
+	return clampf(base + float(my_occ) * 8.0 - float(en_occ) * 8.0, -100.0, 100.0)
+
+func set_diplo(a: int, b: int, rel: int, status: String) -> void:
+	var d := get_diplo(a, b).duplicate()
+	d["rel"] = clampi(rel, -100, 100)
+	d["status"] = status
+	_save_diplo(a, b, d)
+
+func declare_war(a: int, b: int) -> String:
+	if a == b:
+		return "Không thể tự tuyên chiến."
+	if has_truce(a, b):
+		return "Đang trong thời gian Đình chiến!"
+	var d := get_diplo(a, b).duplicate()
+	d["rel"] = -85
+	d["status"] = "WAR"
+	d["trade"] = false
+	d["non_agg"] = false
+	d["ws_low"] = 0.0
+	_save_diplo(a, b, d)
+	_log("CHIẾN TRANH: %s tuyên chiến với %s!" % [kingdoms[a]["title"], kingdoms[b]["title"]])
+	if a == player_kingdom_idx or b == player_kingdom_idx:
+		war_banner_triggered.emit("CHIẾN TRANH: %s – %s" % [String(kingdoms[a]["name"]).to_upper(), String(kingdoms[b]["name"]).to_upper()], "%s đã tuyên chiến với %s!" % [kingdoms[a]["title"], kingdoms[b]["title"]], "WAR")
+	lut_dirty.emit()
+	state_updated.emit()
+	return "Đã tuyên chiến với %s!" % kingdoms[b]["title"]
+
+func diplo_action(a: int, b: int, action_id: String) -> String:
+	if a == b:
+		return "Không hợp lệ."
+	var d := get_diplo(a, b).duplicate()
+	var rel := int(d["rel"])
+	match action_id:
+		"improve":
+			d["rel"] = mini(100, rel + 18)
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Cải thiện quan hệ với %s (+18)." % kingdoms[b]["name"]
+		"insult":
+			d["rel"] = maxi(-100, rel - 25)
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Đã gửi lời phỉ báng tới %s (-25 quan hệ)." % kingdoms[b]["name"]
+		"gift":
+			if k_gold[a] < 100:
+				return "Cần 100 Vàng để tặng quà ngoại giao."
+			k_gold[a] -= 100
+			k_gold[b] += 100
+			d["rel"] = mini(100, rel + 25)
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Đã tặng 100 Vàng cho %s (+25 quan hệ)." % kingdoms[b]["name"]
+		"trade":
+			if String(d["status"]) == "WAR" or rel < -10:
+				return "%s từ chối Hiệp ước Thương mại (cần quan hệ ≥ -10)." % kingdoms[b]["name"]
+			d["trade"] = true
+			d["rel"] = mini(100, rel + 10)
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Đã ký Hiệp ước Thương mại (+12%% thu thương mại)!"
+		"non_agg":
+			if String(d["status"]) == "WAR" or rel < 0:
+				return "%s từ chối Hiệp ước Không xâm phạm (cần quan hệ ≥ 0)." % kingdoms[b]["name"]
+			d["non_agg"] = true
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Đã ký Hiệp ước Không xâm phạm với %s!" % kingdoms[b]["name"]
+		"def_pact":
+			if String(d["status"]) == "WAR" or rel < 15:
+				return "%s từ chối Hiệp ước Phòng thủ (cần quan hệ ≥ 15)." % kingdoms[b]["name"]
+			d["def_pact"] = true
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Đã ký Hiệp ước Phòng thủ với %s!" % kingdoms[b]["name"]
+		"access":
+			if String(d["status"]) == "WAR":
+				return "Không thể xin qua đường khi đang chiến tranh."
+			d["access"] = true
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "%s đã cấp Quyền Hành Quân Qua Lãnh Thổ!" % kingdoms[b]["name"]
+		"alliance":
+			if String(d["status"]) == "WAR" or rel < 25:
+				return "%s yêu cầu quan hệ ≥ +25 để lập Liên minh (hiện: %+d)." % [kingdoms[b]["name"], rel]
+			d["status"] = "ALLIANCE"
+			d["rel"] = mini(100, rel + 15)
+			_save_diplo(a, b, d)
+			_log("LIÊN MINH: %s kết đồng minh với %s." % [kingdoms[a]["title"], kingdoms[b]["title"]])
+			lut_dirty.emit()
+			state_updated.emit()
+			return "Đã lập Liên Minh với %s!" % kingdoms[b]["title"]
+		"spy":
+			if k_gold[a] < 80:
+				return "Cần 80 Vàng để cài gián điệp kích động bất ổn."
+			k_gold[a] -= 80
+			var cap := int(kingdoms[b]["capital_idx"])
+			prov_unrest[cap] = minf(100.0, prov_unrest[cap] + 22.0)
+			d["rel"] = maxi(-100, rel - 20)
+			_save_diplo(a, b, d)
+			state_updated.emit()
+			return "Gián điệp đã kích động +22%% bất ổn tại Thủ đô %s!" % kingdoms[b]["name"]
+	return ""
+
+func propose_alliance(a: int, b: int) -> void:
+	set_diplo(a, b, 65, "ALLIANCE")
+	lut_dirty.emit()
+	state_updated.emit()
+
+func sign_peace_treaty(winner_k: int, loser_k: int, demanded_pids: Array, vassalize: bool, demand_gold: int) -> Dictionary:
+	if not is_at_war(winner_k, loser_k):
+		return {"ok": false, "msg": "Hai nước không ở trạng thái chiến tranh."}
+	var ws := get_war_score(winner_k, loser_k)
+	var cost := float(demanded_pids.size()) * 7.0 + (45.0 if vassalize else 0.0) + float(demand_gold) * 0.05
+	if cost > maxf(15.0, ws + 12.0) and demanded_pids.size() > 0:
+		return {"ok": false, "msg": "%s từ chối! Chi phí yêu cầu (%.0f) vượt quá Warscore (%.0f)." % [kingdoms[loser_k]["name"], cost, ws]}
+
+	var annexed := 0
+	for p_raw in demanded_pids:
+		var pid := int(p_raw)
+		if pid > 0 and pid <= province_count and prov_owner[pid] == loser_k and k_prov_count[loser_k] > 1:
+			prov_owner[pid] = winner_k
+			prov_occupied_by[pid] = -1
+			prov_flags[pid] = 0
+			k_prov_count[winner_k] += 1
+			k_prov_count[loser_k] -= 1
+			annexed += 1
+
+	# Xóa toàn bộ trạng thái chiếm đóng còn lại giữa 2 nước
+	for pid in range(1, province_count + 1):
+		if (prov_owner[pid] == loser_k and prov_occupied_by[pid] == winner_k) or (prov_owner[pid] == winner_k and prov_occupied_by[pid] == loser_k):
+			prov_occupied_by[pid] = -1
+			prov_siege_pct[pid] = 0.0
+			prov_flags[pid] = 0
+
+	if vassalize and k_prov_count[loser_k] > 0:
+		k_vassal_of[loser_k] = winner_k
+	var paid := mini(demand_gold, k_gold[loser_k])
+	k_gold[loser_k] -= paid
+	k_gold[winner_k] += paid
+
+	var d := get_diplo(winner_k, loser_k).duplicate()
+	d["status"] = "NEUTRAL"
+	d["rel"] = maxi(-60, int(d["rel"]) + 20)
+	d["truce_until"] = turn + 36 # Đình chiến 3 năm
+	d["ws_low"] = 0.0
+	_save_diplo(winner_k, loser_k, d)
+
+	rebuild_border_cache()
+	if winner_k == player_kingdom_idx or loser_k == player_kingdom_idx:
+		_advance_mission("m_peace", 1)
+	_log("HÒA ƯỚC: %s & %s đình chiến 3 năm (Sáp nhập %d tỉnh%s, +%d Vàng)." % [
+		kingdoms[winner_k]["name"], kingdoms[loser_k]["name"], annexed,
+		", Chư hầu hóa" if vassalize else "", paid
+	])
+	lut_dirty.emit()
+	state_updated.emit()
+	return {"ok": true, "msg": "Ký Hòa ước thành công! Sáp nhập %d tỉnh, nhận +%d Vàng." % [annexed, paid]}
+
+# ==============================================================================
+# CONTEXTUAL ROYAL EVENTS (NHÂN QUẢ THẬT)
+# ==============================================================================
+func _trigger_contextual_royal_event() -> void:
+	var pk := player_kingdom_idx
+	var enemies := get_war_enemies(pk)
+	var pool := []
+	if k_food[pk] < 250 or season_idx == 3:
+		pool.append({
+			"id": "evt_winter_famine", "title": "Mùa Đông Khắc Nghiệt & Thiếu Lương",
+			"image": "res://assets/events/event_winter_famine.jpg",
+			"desc": "Sương giá kéo dài làm cạn kiệt kho thóc vùng biên. Dân chúng cầu xin triều đình mở kho cứu tế.",
+			"options": [
+				{"label": "Chi 120 Vàng mua lương cứu tế (+320 Lương, -8% Bất ổn)", "gold": -120, "food": 320, "unrest": -8.0},
+				{"label": "Giữ nguyên ngân khố (+6% Bất ổn toàn quốc)", "gold": 0, "food": 0, "unrest": 6.0},
+			]
+		})
+	if not enemies.is_empty():
+		pool.append({
+			"id": "evt_war_council", "title": "Hội Đồng Chiến Tranh Hoàng Gia",
+			"image": "res://assets/events/event_royal_council.jpg",
+			"desc": "Các tướng lĩnh đề xuất huy động quý tộc đóng góp chiến phí và tân binh cho mặt trận phía trước.",
+			"options": [
+				{"label": "Động viên Quý tộc (+350 Nhân lực, +150 Sắt, tốn 90 Vàng)", "gold": -90, "iron": 150, "mp": 350},
+				{"label": "Thu thuế chiến tranh (+240 Vàng, +5% Bất ổn)", "gold": 240, "unrest": 5.0},
+			]
+		})
+	pool.append({
+		"id": "evt_merchant_guild", "title": "Hiến Chương Hội Thương Nhân",
+		"image": "res://assets/events/event_royal_council.jpg",
+		"desc": "Thương đoàn lớn xin đặc quyền giao thương tại kinh đô và hứa chia lợi nhuận cùng hoàng gia.",
+		"options": [
+			{"label": "Cấp Hiến chương (+220 Vàng, +12 Di Sản)", "gold": 220, "legacy": 12.0},
+			{"label": "Đầu tư vào Kho Vũ Khí (+120 Sắt, +250 Nhân lực)", "iron": 120, "mp": 250},
+		]
+	})
+	if pool.is_empty():
+		return
+	_event_cooldown = 2
+	royal_event_triggered.emit(pool[rng.randi() % pool.size()])
+
+func resolve_royal_event(opt: Dictionary) -> String:
+	var pk := player_kingdom_idx
+	k_gold[pk] = maxi(0, k_gold[pk] + int(opt.get("gold", 0)))
+	k_food[pk] = maxi(0, k_food[pk] + int(opt.get("food", 0)))
+	k_iron[pk] = maxi(0, k_iron[pk] + int(opt.get("iron", 0)))
+	k_manpower[pk] = maxi(0, k_manpower[pk] + int(opt.get("mp", 0)))
+	k_legacy_pts[pk] = maxf(0.0, k_legacy_pts[pk] + float(opt.get("legacy", 0.0)))
+	var du := float(opt.get("unrest", 0.0))
+	if absf(du) > 0.01:
+		for pid in range(1, province_count + 1):
+			if prov_owner[pid] == pk:
+				prov_unrest[pid] = clampf(prov_unrest[pid] + du, 0.0, 100.0)
+	if opt.has("ultimatum_appease") and pol_sys:
+		var fi := int(opt["ultimatum_appease"])
+		var loy: Array = pol_sys.k_faction_loy[pk]
+		loy[fi] = minf(100.0, float(loy[fi]) + 22.0)
+		pol_sys.k_faction_loy[pk] = loy
+		pol_sys.k_legitimacy[pk] = maxf(0.0, pol_sys.k_legitimacy[pk] - 10.0)
+		k_tax_level[pk] = maxi(0, k_tax_level[pk] - 1)
+	if opt.has("ultimatum_rebel") and pol_sys:
+		var fi := int(opt["ultimatum_rebel"])
+		pol_sys.spawn_civil_war_rebel(self, pk, fi)
+	state_updated.emit()
+	return "Đã ban hành quyết định hoàng gia!"
+
+# ==============================================================================
+# A* PATHFINDING (TRẢ MẢNG ĐƯỜNG ĐI THẬT CHO ĐẠO QUÂN)
+# ==============================================================================
+func find_path_array(start_pid: int, goal_pid: int, max_expansions: int = 2000) -> PackedInt32Array:
+	if start_pid <= 0 or goal_pid <= 0 or start_pid > province_count or goal_pid > province_count:
+		return PackedInt32Array()
+	if start_pid == goal_pid:
+		return PackedInt32Array([start_pid])
+
+	var gx := prov_cx[goal_pid]
+	var gy := prov_cy[goal_pid]
+	var open_ids: Array[int] = [start_pid]
+	var g_cost: Dictionary = {start_pid: 0.0}
+	var f_cost: Dictionary = {start_pid: Vector2(prov_cx[start_pid], prov_cy[start_pid]).distance_to(Vector2(gx, gy)) * 0.05}
+	var came_from: Dictionary = {}
+	var closed: Dictionary = {}
+	var expanded := 0
+
+	while not open_ids.is_empty() and expanded < max_expansions:
+		expanded += 1
+		var best_i := 0
+		var best_f: float = float(f_cost.get(open_ids[0], 1e18))
+		for i in range(1, open_ids.size()):
+			var cf: float = float(f_cost.get(open_ids[i], 1e18))
+			if cf < best_f:
+				best_f = cf
+				best_i = i
+		var cur := open_ids[best_i]
+		open_ids.remove_at(best_i)
+		if cur == goal_pid:
+			var rev: Array[int] = [cur]
+			var p := cur
+			while came_from.has(p):
+				p = int(came_from[p])
+				rev.append(p)
+			rev.reverse()
+			var out := PackedInt32Array()
+			for id_v in rev:
+				out.append(id_v)
+			return out
+
+		closed[cur] = true
+		var cur_g: float = float(g_cost[cur])
+		for nb in prov_neighbors[cur]:
+			if closed.has(nb):
+				continue
+			var ng := cur_g + (1.6 if prov_terrain[nb] == 2 else 1.0)
+			if ng < float(g_cost.get(nb, 1e18)):
+				came_from[nb] = cur
+				g_cost[nb] = ng
+				f_cost[nb] = ng + Vector2(prov_cx[nb], prov_cy[nb]).distance_to(Vector2(gx, gy)) * 0.05
+				if not (nb in open_ids):
+					open_ids.append(nb)
+		for sb in prov_sea[cur]:
+			if closed.has(sb):
+				continue
+			var ng := cur_g + 2.5
+			if ng < float(g_cost.get(sb, 1e18)):
+				came_from[sb] = cur
+				g_cost[sb] = ng
+				f_cost[sb] = ng + Vector2(prov_cx[sb], prov_cy[sb]).distance_to(Vector2(gx, gy)) * 0.05
+				if not (sb in open_ids):
+					open_ids.append(sb)
+	return PackedInt32Array()
+
+func find_path_fast(start_pid: int, goal_pid: int, max_expansions: int = 2500) -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	var arr := find_path_array(start_pid, goal_pid, max_expansions)
+	return {"ok": arr.size() > 0, "hops": arr.size(), "ms": float(Time.get_ticks_usec() - t0) / 1000.0}
+
+func set_player_tax(lvl: int) -> void:
+	k_tax_level[player_kingdom_idx] = clampi(lvl, 0, 3)
+	state_updated.emit()
+
+func get_top_great_powers(limit: int = 20) -> Array:
+	var list := []
+	for k in range(kingdom_count):
+		if k_prov_count[k] <= 0:
+			continue
+		var score := k_prov_count[k] * 100 + int(k_soldiers[k] * 0.30) + int(k_gold[k] * 0.12) + k_tech_level[k] * 150
+		list.append({"idx": k, "score": score, "provs": k_prov_count[k], "soldiers": k_soldiers[k], "gold": k_gold[k]})
+	list.sort_custom(func(a, b): return int(a["score"]) > int(b["score"]))
+	return list.slice(0, mini(limit, list.size()))
+
+func search_world(query: String, limit: int = 18) -> Array:
+	var q := query.strip_edges().to_lower()
+	if q == "":
+		return []
+	var out := []
+	for k in kingdoms:
+		if String(k["name"]).to_lower().contains(q) or String(k["title"]).to_lower().contains(q):
+			var cap := int(k["capital_idx"])
+			out.append({"label": "%s (%d tỉnh)" % [k["title"], k_prov_count[int(k["idx"])]], "pid": cap})
+			if out.size() >= limit:
+				return out
+	if q.is_valid_int():
+		var pid := int(q)
+		if pid >= 1 and pid <= province_count:
+			out.append({"label": "Tỉnh #%d (%s)" % [pid, kingdoms[prov_owner[pid]]["name"]], "pid": pid})
+	return out
+
+# ==============================================================================
+# SAVE/LOAD ZSTD v2 + AUTO MIGRATION (v1 -> v2)
+# ==============================================================================
+func save_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	DirAccess.make_dir_recursive_absolute("user://saves")
+	var path := "user://saves/%s.7ksave" % slot_name
+	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if not f:
+		return {"ok": false, "error": "Không thể mở file lưu nén."}
+	var payload := {
+		"v": SAVE_SCHEMA_VERSION, "day": day, "month": month, "year": year, "turn": turn, "season_idx": season_idx,
+		"player_kingdom_idx": player_kingdom_idx, "observer_mode": observer_mode,
+		"prov_owner": prov_owner, "prov_occupied_by": prov_occupied_by, "prov_siege_pct": prov_siege_pct,
+		"prov_pop": prov_pop, "prov_prosperity": prov_prosperity, "prov_unrest": prov_unrest,
+		"prov_fort": prov_fort, "prov_farm": prov_farm, "prov_market": prov_market, "prov_flags": prov_flags,
+		"k_gold": k_gold, "k_food": k_food, "k_iron": k_iron, "k_manpower": k_manpower,
+		"k_soldiers": k_soldiers, "k_prov_count": k_prov_count, "k_tax_level": k_tax_level,
+		"k_budget_goods": k_budget_goods, "k_budget_research": k_budget_research,
+		"k_legacy_pts": k_legacy_pts, "k_tech_level": k_tech_level, "k_vassal_of": k_vassal_of,
+		"armies": armies, "active_battles": active_battles, "next_army_id": _next_army_id,
+		"sparse_diplomacy": sparse_diplomacy, "chronicle": chronicle,
+		"active_missions": active_missions, "completed_missions": completed_missions,
+		"kingdom_count": kingdom_count, "kingdoms": kingdoms,
+		"pol_state": pol_sys.export_state() if pol_sys else {},
+		"econ_state": econ_sys.export_state() if econ_sys else {},
+		"dyn_state": dyn_sys.export_state() if dyn_sys else {},
+		"evt_state": evt_sys.export_state() if evt_sys else {},
+		"exp_state": exp_sys.export_state() if exp_sys else {},
+		"prov_state": prov_sys.export_state() if prov_sys else {},
+		"mil_state": mil_sys.export_state() if mil_sys else {},
+		"infra_state": infra_sys.export_state() if infra_sys else {},
+		"law_state": law_sys.export_state() if law_sys else {},
+		"bloc_state": bloc_sys.export_state() if bloc_sys else {},
+		"hist_state": hist_sys.export_state() if hist_sys else {},
+		"rel_state": rel_sys.export_state() if rel_sys else {},
+		"nar_state": nar_sys.export_state() if nar_sys else {},
+		"gov_state": gov_sys.export_state() if gov_sys else {},
+		"cmd_state": cmd_sys.export_state() if cmd_sys else {},
+		"merit_state": merit_sys.export_state() if merit_sys else {},
+		"prov_names": prov_names,
+	}
+	f.store_var(payload)
+	f.close()
+	var size_kb := float(FileAccess.get_file_as_bytes(path).size()) / 1024.0
+	return {"ok": true, "kb": snappedf(size_kb, 0.1), "ms": snappedf(float(Time.get_ticks_usec() - t0) / 1000.0, 0.1)}
+
+func load_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	var path := "user://saves/%s.7ksave" % slot_name
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "error": "Chưa có bản lưu %s." % slot_name}
+	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	if not f:
+		return {"ok": false, "error": "Lỗi giải nén bản lưu."}
+	var payload = f.get_var()
+	f.close()
+	if typeof(payload) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "Định dạng bản lưu không hợp lệ."}
+	var ver := int(payload.get("v", 0))
+	if ver < 1 or ver > SAVE_SCHEMA_VERSION:
+		return {"ok": false, "error": "Phiên bản save v%d không được hỗ trợ." % ver}
+
+	turn = int(payload["turn"])
+	year = int(payload["year"])
+	season_idx = int(payload["season_idx"])
+	day = int(payload.get("day", 1))
+	month = int(payload.get("month", 3))
+	player_kingdom_idx = int(payload["player_kingdom_idx"])
+	observer_mode = bool(payload.get("observer_mode", false))
+	prov_owner = payload["prov_owner"]
+	prov_pop = payload["prov_pop"]
+	prov_prosperity = payload["prov_prosperity"]
+	prov_unrest = payload["prov_unrest"]
+	prov_fort = payload["prov_fort"]
+	prov_farm = payload["prov_farm"]
+	prov_market = payload["prov_market"]
+	prov_flags = payload["prov_flags"]
+	k_gold = payload["k_gold"]
+	k_food = payload["k_food"]
+	k_iron = payload["k_iron"]
+	k_manpower = payload["k_manpower"]
+	k_soldiers = payload["k_soldiers"]
+	k_prov_count = payload["k_prov_count"]
+	k_tax_level = payload["k_tax_level"]
+	sparse_diplomacy = payload["sparse_diplomacy"]
+	chronicle = payload["chronicle"]
+
+	if ver >= 2:
+		prov_occupied_by = payload["prov_occupied_by"]
+		prov_siege_pct = payload["prov_siege_pct"]
+		k_budget_goods = payload["k_budget_goods"]
+		k_budget_research = payload["k_budget_research"]
+		k_legacy_pts = payload["k_legacy_pts"]
+		k_tech_level = payload["k_tech_level"]
+		k_vassal_of = payload["k_vassal_of"]
+		armies = payload["armies"]
+		active_battles = payload["active_battles"]
+		_next_army_id = int(payload.get("next_army_id", 1000))
+		active_missions = payload.get("active_missions", active_missions)
+		completed_missions = payload.get("completed_missions", [])
+	else:
+		# Tự động Migrate v1 -> v2 an toàn!
+		prov_occupied_by.fill(-1)
+		prov_siege_pct.fill(0.0)
+		k_vassal_of.fill(-1)
+
+	if ver >= 3:
+		kingdom_count = int(payload.get("kingdom_count", kingdom_count))
+		kingdoms = payload.get("kingdoms", kingdoms)
+		if pol_sys:
+			pol_sys.import_state(payload.get("pol_state", {}), kingdom_count)
+		if econ_sys:
+			econ_sys.import_state(payload.get("econ_state", {}), kingdom_count)
+	if ver >= 4:
+		if dyn_sys:
+			dyn_sys.import_state(payload.get("dyn_state", {}), self)
+		if evt_sys:
+			evt_sys.import_state(payload.get("evt_state", {}), self)
+	if ver >= 5 and exp_sys:
+		exp_sys.import_state(payload.get("exp_state", {}), self)
+	if ver >= 6:
+		if payload.has("prov_names"):
+			prov_names = payload["prov_names"]
+		if prov_sys:
+			prov_sys.import_state(payload.get("prov_state", {}), self)
+		if mil_sys:
+			mil_sys.import_state(payload.get("mil_state", {}), self)
+	else:
+		if prov_sys:
+			prov_sys.init_for_world(self)
+		if mil_sys:
+			mil_sys.init_for_world(self)
+
+	if ver >= 7:
+		if infra_sys: infra_sys.import_state(payload.get("infra_state", {}), self)
+		if law_sys: law_sys.import_state(payload.get("law_state", {}), self)
+		if bloc_sys: bloc_sys.import_state(payload.get("bloc_state", {}), self)
+		if hist_sys: hist_sys.import_state(payload.get("hist_state", {}), self)
+	else:
+		if infra_sys: infra_sys.init_for_world(self)
+		if law_sys: law_sys.init_for_world(self)
+		if bloc_sys: bloc_sys.init_for_world(self)
+		if hist_sys: hist_sys.init_for_world(self)
+	if ver >= 8:
+		if rel_sys: rel_sys.import_state(payload.get("rel_state", {}), self)
+		if nar_sys: nar_sys.import_state(payload.get("nar_state", {}), self)
+	else:
+		if rel_sys: rel_sys.init_for_world(self)
+		if nar_sys: nar_sys.init_for_world(self)
+	if ver >= 9:
+		if gov_sys: gov_sys.import_state(payload.get("gov_state", {}), self)
+		if cmd_sys: cmd_sys.import_state(payload.get("cmd_state", {}), self)
+	else:
+		if gov_sys: gov_sys.init_for_world(self)
+		if cmd_sys: cmd_sys.init_for_world(self)
+	if ver >= 12 and merit_sys:
+		merit_sys.import_state(payload.get("merit_state", {}), self)
+	elif merit_sys:
+		merit_sys.init_for_world(self)
+
+	rebuild_border_cache()
+	lut_dirty.emit()
+	state_updated.emit()
+	return {"ok": true, "ms": snappedf(float(Time.get_ticks_usec() - t0) / 1000.0, 0.1)}
+
+func _log(msg: String) -> void:
+	chronicle.push_front("%d %s, %d: %s" % [day, MONTH_NAMES[month], year, msg])
+	if chronicle.size() > 120:
+		chronicle.resize(120)
