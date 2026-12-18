@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1797264443|6798840';
+const CACHE_VERSION = '1797614512|3173893';
 /** @type {string} */
 const CACHE_PREFIX = 'Kingdoms: The Ag-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
