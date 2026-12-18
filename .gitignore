@@ -8,3 +8,5 @@ build/ios/
 *.tmp
 .DS_Store
 Thumbs.db
+
+references/

@@ -158,6 +158,8 @@ func setup(mega_sim: MegaSim) -> void:
 	_shader_mat.set_shader_parameter("world_normal_detail", norm_tex)
 	_shader_mat.set_shader_parameter("province_color_lut", _color_lut_tex)
 	_shader_mat.set_shader_parameter("province_owner_lut", _owner_lut_tex)
+	if ResourceLoader.exists("res://assets/textures/parchment_overlay.jpg"):
+		_shader_mat.set_shader_parameter("parchment_overlay", load("res://assets/textures/parchment_overlay.jpg"))
 	_shader_mat.set_shader_parameter("map_tex_size", Vector2(float(sim.map_width), float(sim.map_height)))
 	_shader_mat.set_shader_parameter("player_kingdom_id", sim.player_kingdom_idx)
 	_shader_mat.set_shader_parameter("zoom_level", _target_zoom)

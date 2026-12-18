@@ -1758,6 +1758,9 @@ func _open_card(mode: String) -> void:
 	_card_mode = mode
 	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else -560
 	left_card.visible = true
+	left_card.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(left_card, "modulate:a", 1.0, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if outliner_panel: outliner_panel.visible = false
 	if event_feed_panel: event_feed_panel.visible = false
 	_refresh_card()

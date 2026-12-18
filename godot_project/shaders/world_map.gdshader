@@ -10,6 +10,7 @@ uniform sampler2D world_relief : filter_linear;
 uniform sampler2D world_normal_detail : filter_linear;
 uniform sampler2D province_color_lut : filter_nearest;
 uniform sampler2D province_owner_lut : filter_nearest;
+uniform sampler2D parchment_overlay : filter_linear, repeat_enable;
 
 uniform vec2 map_tex_size = vec2(8192.0, 4096.0);
 uniform float lut_width = 256.0;
@@ -86,10 +87,12 @@ void fragment() {
 		vec2 gp = uv * map_tex_size * 0.35;
 		float ridge = 1.0 - abs(sin(gp.x * 0.22 + sin(gp.y * 0.18)) * cos(gp.y * 0.25 - cos(gp.x * 0.15)));
 		float micro_shade = mix(0.92, 1.08, ridge);
-		// Soften harsh biome transitions while preserving deep geological relief
+		// Soften harsh biome transitions while preserving deep geological relief + seamless antique parchment grain
 		vec3 relief_soft = mix(relief, vec3(dot(relief, vec3(0.30, 0.59, 0.11))), 0.22);
 		vec3 relief_boost = clamp((relief_soft - 0.5) * 1.28 + 0.5, 0.10, 0.94);
-		vec3 base_land = layer_terrain ? (relief_boost * slope_shade * micro_shade) : vec3(0.55, 0.53, 0.48);
+		float parch_v = dot(texture(parchment_overlay, uv * vec2(18.0, 9.0)).rgb, vec3(0.33, 0.34, 0.33));
+		float parch_mul = mix(0.91, 1.09, clamp(parch_v, 0.0, 1.0));
+		vec3 base_land = layer_terrain ? (relief_boost * slope_shade * micro_shade * parch_mul) : vec3(0.55, 0.53, 0.48);
 
 		vec2 luv = pid_to_lut_uv(pid);
 		vec3 pcol = texture(province_color_lut, luv).rgb;
