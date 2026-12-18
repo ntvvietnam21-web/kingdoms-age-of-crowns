@@ -116,6 +116,9 @@ var toast_lbl: Label
 var war_banner_panel: PanelContainer
 var war_banner_title: Label
 var war_banner_sub: Label
+var paused_ribbon: PanelContainer
+var event_feed_panel: PanelContainer
+var event_feed_box: VBoxContainer
 var _war_banner_timer := 0.0
 var _live_battle_pid := -1
 var selection_mode := false
@@ -864,6 +867,41 @@ func _build_ui() -> void:
 	war_banner_sub.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
 	wb_vb.add_child(war_banner_sub)
 
+	# AoH3 Thin Top-Center PAUSED Ribbon (chỉ hiện khi tạm dừng, không chặn chuột!)
+	paused_ribbon = PanelContainer.new()
+	paused_ribbon.anchor_left = 0.5; paused_ribbon.anchor_right = 0.5
+	paused_ribbon.offset_left = -82; paused_ribbon.offset_right = 82
+	paused_ribbon.offset_top = 12; paused_ribbon.offset_bottom = 38
+	paused_ribbon.z_index = 15
+	paused_ribbon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pr_st := _box(Color(0.06, 0.055, 0.075, 0.88), UI_BORDER_STRONG, 1, 5)
+	pr_st.content_margin_left = 10; pr_st.content_margin_right = 10
+	pr_st.content_margin_top = 2; pr_st.content_margin_bottom = 2
+	paused_ribbon.add_theme_stylebox_override("panel", pr_st)
+	var pr_lbl := Label.new()
+	pr_lbl.text = "⏸ TẠM DỪNG"
+	pr_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pr_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title(pr_lbl, 13, UI_TEXT_GOLD)
+	paused_ribbon.add_child(pr_lbl)
+	root.add_child(paused_ribbon)
+
+	# AoH3 Bottom-Right Live War / Siege Notification Feed (xếp ngay trên Dock góc dưới phải!)
+	event_feed_panel = PanelContainer.new()
+	event_feed_panel.anchor_left = 1.0; event_feed_panel.anchor_right = 1.0
+	event_feed_panel.anchor_top = 1.0; event_feed_panel.anchor_bottom = 1.0
+	event_feed_panel.offset_left = -320; event_feed_panel.offset_right = -10
+	event_feed_panel.offset_top = -172; event_feed_panel.offset_bottom = -64
+	event_feed_panel.z_index = 11
+	var ef_st := _box(Color(0.06, 0.06, 0.085, 0.84), UI_BORDER, 1, 7)
+	ef_st.content_margin_left = 8; ef_st.content_margin_right = 8
+	ef_st.content_margin_top = 6; ef_st.content_margin_bottom = 6
+	event_feed_panel.add_theme_stylebox_override("panel", ef_st)
+	root.add_child(event_feed_panel)
+	event_feed_box = VBoxContainer.new()
+	event_feed_box.add_theme_constant_override("separation", 3)
+	event_feed_panel.add_child(event_feed_box)
+
 	picker_banner = PanelContainer.new()
 	picker_banner.anchor_left = 0.5; picker_banner.anchor_right = 0.5
 	picker_banner.offset_left = -380; picker_banner.offset_right = 380
@@ -1079,8 +1117,8 @@ func _rebuild_left_nav() -> void:
 	var sections := [
 		[
 			["NATION", "QUỐC GIA", "ui_crown", "F1", [
-				["Tổng Quan (7 Tab)", "OVERVIEW"], ["Nội Các & Thể Chế", "GOV_CABINET"],
-				["Trung Tâm Nhân Sự (12 Tab)", "PERSONNEL"], ["Thiết Triều & Phe Phái", "COURT"], ["Luật & Gia Tộc", "LAWS"],
+				["Tổng Quan (7 Tab)", "OVERVIEW"], ["Cây Nhiệm Vụ (12 Mốc)", "MISSIONS"], ["4 Nhánh Di Sản Văn Minh", "LEGACY"],
+				["Nội Các & Thể Chế", "GOV_CABINET"], ["Trung Tâm Nhân Sự (12 Tab)", "PERSONNEL"], ["Thiết Triều & Phe Phái", "COURT"], ["Luật & Gia Tộc", "LAWS"],
 			]],
 			["DOMESTIC", "ĐỐI NỘI", "res_population", "F2", [
 				["13 Tầng Lớp & Khủng Hoảng", "GOV_CABINET"], ["Bản Đồ Ổn Định", "MAP_STABILITY"],
@@ -1282,6 +1320,8 @@ func _refresh_clock() -> void:
 		else:
 			pause_btn.text = "▸ Chạy"
 			_sbtn(pause_btn, Color("#175934"), Color("#1f7846"), UI_TEXT_POS, Color("#f0fff6"), 4)
+	if paused_ribbon:
+		paused_ribbon.visible = sim.paused and not selection_mode
 	if left_card and left_card.visible and _card_mode == "LIVE_BATTLE":
 		_refresh_card()
 
@@ -1535,6 +1575,49 @@ func _refresh_hud() -> void:
 				rew_hb.add_child(rew_l)
 				mission_outliner_box.add_child(rew_hb)
 
+				var m_btn_hb := HBoxContainer.new()
+				m_btn_hb.add_theme_constant_override("separation", 5)
+				var mt_btn := Button.new()
+				mt_btn.text = "Cây Nhiệm Vụ →"
+				mt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				mt_btn.add_theme_font_size_override("font_size", 11)
+				_sbtn(mt_btn, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER_STRONG, UI_TEXT_GOLD, 3)
+				mt_btn.pressed.connect(func(): _open_card("MISSIONS"))
+				var lg_btn := Button.new()
+				lg_btn.text = "Di Sản (4 Nhánh)"
+				lg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				lg_btn.add_theme_font_size_override("font_size", 11)
+				_sbtn(lg_btn, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER_STRONG, UI_TEXT_GOLD, 3)
+				lg_btn.pressed.connect(func(): _open_card("LEGACY"))
+				m_btn_hb.add_child(mt_btn); m_btn_hb.add_child(lg_btn)
+				mission_outliner_box.add_child(m_btn_hb)
+
+	# AoH3 Bottom-Right Live War / Siege Feed
+	if event_feed_panel and event_feed_box:
+		for c in event_feed_box.get_children():
+			c.queue_free()
+		event_feed_panel.visible = (not sim.war_feed.is_empty()) and (not left_card.visible) and (not minimap_panel.visible) and (not mode_popup.visible)
+		if event_feed_panel.visible:
+			var fhdr := Label.new(); fhdr.text = "NHẬT KÝ CHIẾN SỰ & SỰ KIỆN"
+			_title(fhdr, 11, UI_TEXT_GOLD)
+			event_feed_box.add_child(fhdr)
+			var lim := mini(3, sim.war_feed.size())
+			for fi in range(lim):
+				var ev: Dictionary = sim.war_feed[fi]
+				var fb := Button.new()
+				fb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				fb.clip_text = true
+				fb.text = "[%s] %s" % [String(ev["date"]), String(ev["text"])]
+				fb.add_theme_font_size_override("font_size", 11)
+				var tn := String(ev.get("tone", "INFO"))
+				var bcol := Color("#3d1616") if tn in ["WAR", "LOSS"] else (Color("#143020") if tn == "WIN" else Color("#151520"))
+				var brd_c := UI_TEXT_NEG if tn in ["WAR", "LOSS"] else (UI_TEXT_POS if tn == "WIN" else UI_BORDER)
+				_sbtn(fb, bcol, UI_BG_BTN_HOV, brd_c, UI_TEXT_PRIMARY, 2)
+				var epid := int(ev.get("pid", -1))
+				if epid > 0:
+					fb.pressed.connect(func(): map_view.focus_on_province(epid, 1.35))
+				event_feed_box.add_child(fb)
+
 	if left_card.visible:
 		_refresh_card()
 	if army_bar.visible:
@@ -1567,8 +1650,10 @@ func _open_card(mode: String) -> void:
 		if _card_history.size() > 10:
 			_card_history.remove_at(0)
 	_card_mode = mode
+	left_card.offset_left = -660 if mode in ["MISSIONS", "LEGACY"] else -560
 	left_card.visible = true
 	if outliner_panel: outliner_panel.visible = false
+	if event_feed_panel: event_feed_panel.visible = false
 	_refresh_card()
 
 func _go_back_card() -> void:
@@ -1584,6 +1669,7 @@ func _close_card() -> void:
 	_card_mode = "HIDDEN"
 	left_card.visible = false
 	if outliner_panel: outliner_panel.visible = true
+	if event_feed_panel: event_feed_panel.visible = (not sim.war_feed.is_empty()) and (not minimap_panel.visible) and (not mode_popup.visible)
 
 func _open_peace_conference(enemy_k: int) -> void:
 	_peace_target_k = enemy_k
@@ -1622,6 +1708,113 @@ func _refresh_card() -> void:
 		"CHRONICLE": _render_chronicle_card()
 		"FINDER": _render_finder_card()
 		"LIVE_BATTLE": _render_live_battle_card()
+		"MISSIONS": _render_mission_tree_card()
+		"LEGACY": _render_legacy_tree_card()
+
+func _render_mission_tree_card() -> void:
+	sim._update_mission_progress()
+	card_title.text = "CÂY NHIỆM VỤ QUỐC GIA"
+	card_subtitle.text = "Hoàn thành các mốc theo 3 nhánh chiến lược để nhận Vàng & Điểm Di Sản."
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 8)
+	card_body.add_child(cols)
+	for br in ["Kinh Tế", "Quân Sự", "Triều Chính"]:
+		var cvb := VBoxContainer.new()
+		cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cvb.add_theme_constant_override("separation", 6)
+		var bh := Label.new(); bh.text = br.to_upper()
+		bh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_title(bh, 14, UI_TEXT_GOLD)
+		cvb.add_child(bh)
+		var nodes: Array = []
+		for m in sim.mission_tree:
+			if String(m["branch"]) == br:
+				nodes.append(m)
+		for ni in range(nodes.size()):
+			var m: Dictionary = nodes[ni]
+			if ni > 0:
+				var arr_l := Label.new(); arr_l.text = "↓"
+				arr_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				arr_l.add_theme_font_size_override("font_size", 14)
+				arr_l.add_theme_color_override("font_color", UI_TEXT_GOLD)
+				cvb.add_child(arr_l)
+			var claimed := bool(m["claimed"])
+			var unlocked := sim.is_mission_unlocked(m)
+			var ready := unlocked and (not claimed) and int(m["progress"]) >= int(m["goal"])
+			var pan := PanelContainer.new()
+			var pbg := Color("#132b1c") if claimed else (Color("#2b2312") if ready else (Color("#12121a") if unlocked else Color("#0c0c10")))
+			var pbrd := UI_TEXT_POS if claimed else (UI_BORDER_HOVER if ready else (UI_BORDER_STRONG if unlocked else Color(0.3, 0.28, 0.25, 0.4)))
+			var pst := _box(pbg, pbrd, 2 if ready else 1, 6)
+			pst.content_margin_left = 7; pst.content_margin_right = 7; pst.content_margin_top = 6; pst.content_margin_bottom = 6
+			pan.add_theme_stylebox_override("panel", pst)
+			var nvb := VBoxContainer.new(); nvb.add_theme_constant_override("separation", 3)
+			pan.add_child(nvb)
+			var tl := Label.new(); tl.text = String(m["title"]); tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_title(tl, 12, UI_TEXT_POS if claimed else (UI_TEXT_GOLD if unlocked else UI_TEXT_MUTED))
+			nvb.add_child(tl)
+			var dl := Label.new(); dl.text = String(m["desc"]); dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dl.add_theme_font_size_override("font_size", 11)
+			dl.add_theme_color_override("font_color", UI_TEXT_PRIMARY if unlocked else UI_TEXT_MUTED)
+			nvb.add_child(dl)
+			var pl := Label.new()
+			pl.text = "✓ Đã hoàn thành" if claimed else ("Tiến độ: %s / %s · +%dV +%dDS" % [_fmt_num(int(m["progress"])), _fmt_num(int(m["goal"])), int(m["reward_gold"]), int(m["reward_legacy"])])
+			pl.add_theme_font_size_override("font_size", 11)
+			pl.add_theme_color_override("font_color", UI_TEXT_POS if (claimed or ready) else UI_TEXT_GOLD)
+			nvb.add_child(pl)
+			if ready:
+				var cb := Button.new(); cb.text = "NHẬN THƯỞNG ✦"
+				cb.add_theme_font_size_override("font_size", 11)
+				_sbtn(cb, Color("#1f6339"), Color("#2c8750"), UI_TEXT_POS, Color("#ffffff"), 3)
+				var mid_str := String(m["id"])
+				cb.pressed.connect(func():
+					var r := sim.claim_mission_node(mid_str)
+					_toast(String(r["msg"]))
+					_refresh_hud()
+				)
+				nvb.add_child(cb)
+			cvb.add_child(pan)
+		cols.add_child(cvb)
+
+func _render_legacy_tree_card() -> void:
+	var pk := sim.player_kingdom_idx
+	card_title.text = "DI SẢN VĂN MINH (4 NHÁNH)"
+	card_subtitle.text = "Điểm Di Sản hiện có: %.0f · Mở khóa các thưởng vĩnh viễn cho Vương quốc!" % sim.k_legacy_pts[pk]
+	var grid := GridContainer.new(); grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10); grid.add_theme_constant_override("v_separation", 10)
+	card_body.add_child(grid)
+	for br in ["Hành Chính", "Kinh Tế", "Quân Sự", "Ngoại Giao"]:
+		var bpan := PanelContainer.new()
+		bpan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var bst := _box(Color(0.08, 0.08, 0.11, 0.94), UI_BORDER_STRONG, 1, 7)
+		bst.content_margin_left = 8; bst.content_margin_right = 8; bst.content_margin_top = 8; bst.content_margin_bottom = 8
+		bpan.add_theme_stylebox_override("panel", bst)
+		var bvb := VBoxContainer.new(); bvb.add_theme_constant_override("separation", 5)
+		bpan.add_child(bvb)
+		var bh := Label.new(); bh.text = "NHÁNH " + br.to_upper()
+		_title(bh, 13, UI_TEXT_GOLD)
+		bvb.add_child(bh)
+		for l in MegaSim.LEGACY_DEFS:
+			if String(l["branch"]) != br:
+				continue
+			var lid := String(l["id"])
+			var owned := sim.has_legacy(pk, lid)
+			var req := String(l["req"])
+			var can_buy := (not owned) and (req == "" or sim.has_legacy(pk, req)) and sim.k_legacy_pts[pk] >= float(l["cost"])
+			var btn := Button.new()
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.text = "%s %s (%d DS)\n   %s" % ["✓" if owned else ("✦" if can_buy else "🔒"), String(l["title"]), int(l["cost"]), String(l["effect"])]
+			btn.add_theme_font_size_override("font_size", 11)
+			btn.disabled = owned
+			_sbtn(btn, Color("#143020") if owned else (Color("#292112") if can_buy else Color("#121218")), UI_BG_BTN_HOV, UI_TEXT_POS if owned else (UI_BORDER_HOVER if can_buy else UI_BORDER), UI_TEXT_POS if owned else UI_TEXT_PRIMARY, 5)
+			btn.pressed.connect(func():
+				var r := sim.unlock_legacy(pk, lid)
+				_toast(String(r["msg"]))
+				_refresh_hud()
+			)
+			bvb.add_child(btn)
+		grid.add_child(bpan)
 
 func _render_live_battle_card() -> void:
 	var target_b: Dictionary = {}
@@ -1771,7 +1964,7 @@ func _render_country_card(kid: int) -> void:
 			if at_war:
 				_open_peace_conference(kid)
 			else:
-				_toast(sim.declare_war(pk, kid))
+				_show_declare_war_modal(kid)
 		var actions := [
 			["Hòa Ước" if at_war else "Tuyên Chiến", "res_military", Color("#6e1f1f") if not at_war else Color("#245938"), war_cb],
 			["Cải Thiện", "ui_diplomacy", Color("#1e2b3d"), func(): _toast(sim.diplo_action(pk, kid, "improve"))],
@@ -2523,24 +2716,93 @@ func _show_outcome_reveal_modal(outcome: Dictionary) -> void:
 	ok.pressed.connect(func(): modal_overlay.visible = false)
 	modal_vb.add_child(ok)
 
-func _show_confirm_war_modal(target_k: int, ids: Array, dest_pid: int) -> void:
-	_open_modal("XÁC NHẬN TUYÊN CHIẾN & HÀNH QUÂN")
-	var l := Label.new()
-	l.text = "Tỉnh #%d thuộc về %s (đang hòa bình).\nBạn có muốn Tuyên Chiến ngay và cho đạo quân tấn công không?" % [dest_pid, sim.kingdoms[target_k]["title"]]
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.add_theme_font_size_override("font_size", 16)
-	modal_vb.add_child(l)
+func _show_declare_war_modal(target_k: int, ids: Array = [], dest_pid: int = -1) -> void:
+	var pk := sim.player_kingdom_idx
+	var k_me: Dictionary = sim.kingdoms[pk]
+	var k_en: Dictionary = sim.kingdoms[target_k]
+	var dip := sim.get_diplo(pk, target_k)
+	_open_modal("TUYÊN CHIẾN: %s ⚔ %s" % [String(k_me["name"]).to_upper(), String(k_en["name"]).to_upper()])
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	modal_vb.add_child(cols)
+
+	for side in [["PHE CỦA NGÀI", pk, Color("#13261c"), UI_TEXT_POS], ["ĐỐI THỦ", target_k, Color("#2b1416"), UI_TEXT_NEG]]:
+		var kid: int = side[1]
+		var kd: Dictionary = sim.kingdoms[kid]
+		var pan := PanelContainer.new()
+		pan.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var pst := _box(side[2], UI_BORDER_STRONG, 1, 7)
+		pst.content_margin_left = 10; pst.content_margin_right = 10; pst.content_margin_top = 10; pst.content_margin_bottom = 10
+		pan.add_theme_stylebox_override("panel", pst)
+		var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 6)
+		pan.add_child(vb)
+
+		var hdr := Label.new(); hdr.text = "%s · %s" % [side[0], kd["title"]]
+		_title(hdr, 14, side[3])
+		vb.add_child(hdr)
+
+		var rhb := HBoxContainer.new(); rhb.add_theme_constant_override("separation", 8)
+		var rcid := sim.dyn_sys.k_ruler_id[kid] if (sim.dyn_sys and kid < sim.dyn_sys.k_ruler_id.size()) else -1
+		var av := TextureRect.new(); av.custom_minimum_size = Vector2(54, 60)
+		av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		av.texture = sim.dyn_sys.get_avatar_for_char(sim, rcid) if (rcid >= 0 and sim.dyn_sys) else _ic("ui_crown")
+		rhb.add_child(av)
+		var coa := TextureRect.new(); coa.custom_minimum_size = Vector2(34, 42)
+		coa.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; coa.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		coa.texture = HeraldryGenerator.get_coat_of_arms(kid, Color(kd["color"]))
+		rhb.add_child(coa)
+		var rl := Label.new()
+		var rname := sim.dyn_sys.c_name[rcid] if (rcid >= 0 and sim.dyn_sys) else "Quốc Vương"
+		var rdyn := sim.dyn_sys.dynasty_names[sim.dyn_sys.c_dynasty[rcid]] if (rcid >= 0 and sim.dyn_sys and sim.dyn_sys.c_dynasty[rcid] < sim.dyn_sys.dynasty_names.size()) else "Hoàng Tộc"
+		rl.text = "%s\n%s" % [rname, rdyn]
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rl.add_theme_font_size_override("font_size", 12)
+		rl.add_theme_color_override("font_color", UI_TEXT_GOLD)
+		rhb.add_child(rl)
+		vb.add_child(rhb)
+
+		var stat_l := Label.new()
+		stat_l.text = "• Lãnh thổ: %d tỉnh\n• Quân lực: %s binh sĩ\n• Nhân lực dự bị: %s\n• Ngân khố: %s Vàng · Công nghệ Cấp %d" % [
+			sim.k_prov_count[kid], _fmt_num(sim.k_soldiers[kid]), _fmt_num(sim.k_manpower[kid]), _fmt_num(sim.k_gold[kid]), sim.k_tech_level[kid]
+		]
+		stat_l.add_theme_font_size_override("font_size", 12)
+		stat_l.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+		vb.add_child(stat_l)
+		cols.add_child(pan)
+
+	var note_l := Label.new()
+	var target_prov_txt := (" · Đích tiến công: %s" % sim.get_province_name(dest_pid)) if dest_pid > 0 else ""
+	note_l.text = "Quan hệ hiện tại: %+d (%s)%s\nCảnh báo: Tuyên chiến sẽ chấm dứt mọi hiệp ước thương mại với %s." % [
+		int(dip["rel"]), String(dip["status"]), target_prov_txt, k_en["title"]
+	]
+	note_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note_l.add_theme_font_size_override("font_size", 13)
+	note_l.add_theme_color_override("font_color", UI_TEXT_MUTED)
+	modal_vb.add_child(note_l)
+
 	var hb := HBoxContainer.new(); hb.add_theme_constant_override("separation", 10); modal_vb.add_child(hb)
-	var yes := Button.new(); yes.text = "Tuyên Chiến & Tấn Công!"; yes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sbtn(yes, Color("#7d2222"), Color("#a62e2e"), Color("#f2d06b"), Color("#fff"), 9)
+	var yes := Button.new(); yes.text = "⚔ KHAI CHIẾN NGAY!"; yes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	yes.add_theme_font_size_override("font_size", 15)
+	_sbtn(yes, Color("#7d1c1c"), Color("#a82424"), UI_BORDER_HOVER, Color("#ffffff"), 9)
 	yes.pressed.connect(func():
-		sim.declare_war(sim.player_kingdom_idx, target_k)
-		for aid in ids: sim.order_army_move(int(aid), dest_pid)
+		var msg := sim.declare_war(pk, target_k)
+		if dest_pid > 0 and not ids.is_empty():
+			for aid in ids:
+				sim.order_army_move(int(aid), dest_pid)
 		modal_overlay.visible = false
+		_toast(msg)
+		_refresh_hud()
 	)
 	var no := Button.new(); no.text = "Hủy Bỏ"; no.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sbtn(no, Color("#22202b"), Color("#363345"), Color("#7a653b"), Color("#fff"), 9)
+	no.add_theme_font_size_override("font_size", 15)
+	_sbtn(no, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER_STRONG, UI_TEXT_PRIMARY, 9)
 	no.pressed.connect(func(): modal_overlay.visible = false)
 	hb.add_child(yes); hb.add_child(no)
+
+func _show_confirm_war_modal(target_k: int, ids: Array, dest_pid: int) -> void:
+	_show_declare_war_modal(target_k, ids, dest_pid)
 
 func _on_ai_peace_offer(offer: Dictionary) -> void:
 	var fk := int(offer["from_k"])

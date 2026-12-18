@@ -36,6 +36,30 @@ const UNIT_COSTS := {
 	"siege": {"gold": 95, "iron": 24, "mp": 80,  "atk": 18.0, "def": 5.0,  "label": "Công Thành"},
 }
 
+# 4 NHÁNH DI SẢN VĂN MINH (Civilization Legacies — Chuẩn AoH3, có tác động mô phỏng thật!)
+const LEGACY_DEFS := [
+	# Nhánh 1: HÀNH CHÍNH
+	{"id": "adm_1", "branch": "Hành Chính", "tier": 1, "req": "",      "cost": 20, "title": "Pháp Điển Hoàng Gia",   "effect": "+10% Hiệu suất Thuế toàn quốc"},
+	{"id": "adm_2", "branch": "Hành Chính", "tier": 2, "req": "adm_1", "cost": 45, "title": "Liêm Chính Giám Sát",   "effect": "-15% Tham nhũng & +5 Ổn định"},
+	{"id": "adm_3", "branch": "Hành Chính", "tier": 3, "req": "adm_2", "cost": 80, "title": "An Dân Lập Nghiệp",     "effect": "+12% Hài lòng toàn bộ tỉnh"},
+	{"id": "adm_4", "branch": "Hành Chính", "tier": 4, "req": "adm_3", "cost": 120,"title": "Thịnh Thế Đế Chế",      "effect": "+20% Tăng trưởng Dân số & +15% Thuế"},
+	# Nhánh 2: KINH TẾ
+	{"id": "eco_1", "branch": "Kinh Tế",    "tier": 1, "req": "",      "cost": 20, "title": "Thương Hội Bảo Hộ",     "effect": "+15% Doanh thu Thương mại"},
+	{"id": "eco_2", "branch": "Kinh Tế",    "tier": 2, "req": "eco_1", "cost": 45, "title": "Thủy Lợi Quốc Gia",     "effect": "+15% Sản lượng Lương thực"},
+	{"id": "eco_3", "branch": "Kinh Tế",    "tier": 3, "req": "eco_2", "cost": 80, "title": "Công Xưởng Đế Đô",      "effect": "+20% Khai thác Sắt & Tài nguyên"},
+	{"id": "eco_4", "branch": "Kinh Tế",    "tier": 4, "req": "eco_3", "cost": 120,"title": "Hoàng Kim Thương Đạo",  "effect": "+25% Thu nhập Thương mại & Kho bạc"},
+	# Nhánh 3: QUÂN SỰ
+	{"id": "mil_1", "branch": "Quân Sự",    "tier": 1, "req": "",      "cost": 20, "title": "Binh Pháp Tinh Nhuệ",   "effect": "+10% Sức tấn công Đạo quân"},
+	{"id": "mil_2", "branch": "Quân Sự",    "tier": 2, "req": "mil_1", "cost": 45, "title": "Công Binh Phá Thành",   "effect": "+18% Tốc độ Vây thành"},
+	{"id": "mil_3", "branch": "Quân Sự",    "tier": 3, "req": "mil_2", "cost": 80, "title": "Quân Nhu Chuẩn Hóa",    "effect": "-15% Chi phí duy trì Quân đội"},
+	{"id": "mil_4", "branch": "Quân Sự",    "tier": 4, "req": "mil_3", "cost": 120,"title": "Bách Chiến Bách Thắng", "effect": "+15% Sức tấn công & +10% Sĩ khí"},
+	# Nhánh 4: NGOẠI GIAO
+	{"id": "dip_1", "branch": "Ngoại Giao", "tier": 1, "req": "",      "cost": 20, "title": "Sứ Bộ Thường Trực",     "effect": "+25% Tốc độ hồi Điểm Ngoại giao"},
+	{"id": "dip_2", "branch": "Ngoại Giao", "tier": 2, "req": "dip_1", "cost": 45, "title": "Thiên Triều Triều Cống","effect": "+25% Thu Triều cống Chư hầu"},
+	{"id": "dip_3", "branch": "Ngoại Giao", "tier": 3, "req": "dip_2", "cost": 80, "title": "Hiệp Ước Uy Tín",       "effect": "+15% Điểm Chiến tranh trong trận"},
+	{"id": "dip_4", "branch": "Ngoại Giao", "tier": 4, "req": "dip_3", "cost": 120,"title": "Bá Chủ Lục Địa",        "effect": "+30% Điểm Ngoại giao & +15 Uy tín"},
+]
+
 var loaded := false
 var map_width := 4096
 var map_height := 2048
@@ -109,6 +133,9 @@ var infra_sys: InfraEnvSys
 var law_sys: NobleLawCrisisSys
 var bloc_sys: DiplomacyBlocSys
 var hist_sys: WorldHistoryObjSys
+var mission_tree: Array = [] # 12-node branching mission tree
+var k_legacies: Dictionary = {} # kid -> Array[String]
+var war_feed: Array = [] # [{date, text, pid, tone}] live feed for bottom-right HUD
 var rel_sys: CharacterRelationshipSys
 var nar_sys: NarrativeDirectorSys
 var gov_sys: GovernanceCabinetSys
@@ -331,32 +358,133 @@ func load_mega_world(seed_override: int = -1) -> bool:
 
 func _init_missions() -> void:
 	completed_missions.clear()
-	active_missions = [
-		{"id": "m_econ", "title": "Củng Cố Quốc Khố", "desc": "Nâng 2 công trình (Nông trang/Thương điếm/Pháo đài) để phát triển kinh tế.", "reward_gold": 250, "reward_legacy": 15.0, "progress": 0, "goal": 2},
-		{"id": "m_army", "title": "Chấn Chỉnh Quân Lực", "desc": "Tuyển thêm trung đoàn để đạt tổng quân lực ≥ 1.800 lính.", "reward_gold": 300, "reward_legacy": 20.0, "progress": 0, "goal": 1800},
-		{"id": "m_conq", "title": "Mở Mang Bờ Cõi", "desc": "Chiếm đóng hoặc sáp nhập ít nhất 2 tỉnh từ một quốc gia đối địch.", "reward_gold": 450, "reward_legacy": 30.0, "progress": 0, "goal": 2},
-		{"id": "m_peace", "title": "Hội Nghị Hòa Bình", "desc": "Ký kết thành công 1 bản Hòa ước sau chiến tranh.", "reward_gold": 500, "reward_legacy": 40.0, "progress": 0, "goal": 1},
+	k_legacies.clear()
+	war_feed.clear()
+	mission_tree = [
+		# Nhánh 1: KINH TẾ & KIẾN THIẾT
+		{"id": "m_econ",  "branch": "Kinh Tế",    "tier": 0, "req": "",       "title": "Củng Cố Quốc Khố",    "desc": "Nâng 2 công trình (Nông trang/Thương điếm/Pháo đài).", "reward_gold": 250, "reward_legacy": 15.0, "progress": 0, "goal": 2,    "claimed": false},
+		{"id": "m_econ2", "branch": "Kinh Tế",    "tier": 1, "req": "m_econ", "title": "Kho Bạc Dồi Dào",     "desc": "Tích lũy Ngân khố đạt ≥ 2.500 Vàng.",                 "reward_gold": 380, "reward_legacy": 25.0, "progress": 0, "goal": 2500, "claimed": false},
+		{"id": "m_econ3", "branch": "Kinh Tế",    "tier": 2, "req": "m_econ2","title": "Hưng Thịnh Nông Công","desc": "Nâng tổng cộng 6 công trình trên toàn lãnh thổ.",     "reward_gold": 600, "reward_legacy": 40.0, "progress": 0, "goal": 6,    "claimed": false},
+		{"id": "m_econ4", "branch": "Kinh Tế",    "tier": 3, "req": "m_econ3","title": "Đế Chế Phú Cường",    "desc": "Đạt Công nghệ Cấp 3 trở lên.",                        "reward_gold": 900, "reward_legacy": 65.0, "progress": 1, "goal": 3,    "claimed": false},
+		# Nhánh 2: QUÂN SỰ & CHINH PHẠT
+		{"id": "m_army",  "branch": "Quân Sự",    "tier": 0, "req": "",       "title": "Chấn Chỉnh Quân Lực", "desc": "Đạt tổng quân lực thường trực ≥ 1.800 lính.",         "reward_gold": 300, "reward_legacy": 20.0, "progress": 0, "goal": 1800, "claimed": false},
+		{"id": "m_conq",  "branch": "Quân Sự",    "tier": 1, "req": "m_army", "title": "Mở Mang Bờ Cõi",      "desc": "Chiếm đóng hoặc sáp nhập ít nhất 2 tỉnh địch.",       "reward_gold": 450, "reward_legacy": 30.0, "progress": 0, "goal": 2,    "claimed": false},
+		{"id": "m_peace", "branch": "Quân Sự",    "tier": 2, "req": "m_conq", "title": "Hội Nghị Hòa Bình",   "desc": "Ký kết thành công 1 bản Hòa ước sau chiến tranh.",    "reward_gold": 550, "reward_legacy": 40.0, "progress": 0, "goal": 1,    "claimed": false},
+		{"id": "m_heg",   "branch": "Quân Sự",    "tier": 3, "req": "m_peace","title": "Bá Chủ Chiến Trường", "desc": "Sở hữu tổng quân lực ≥ 5.000 binh sĩ.",               "reward_gold": 1000,"reward_legacy": 75.0, "progress": 0, "goal": 5000, "claimed": false},
+		# Nhánh 3: TRIỀU CHÍNH & DI SẢN
+		{"id": "m_leg1",  "branch": "Triều Chính","tier": 0, "req": "",       "title": "Khởi Tạo Di Sản",     "desc": "Mở khóa 1 Di Sản Văn Minh bất kỳ.",                   "reward_gold": 220, "reward_legacy": 20.0, "progress": 0, "goal": 1,    "claimed": false},
+		{"id": "m_dip1",  "branch": "Triều Chính","tier": 1, "req": "m_leg1", "title": "Kết Giao Đồng Minh",  "desc": "Ký ít nhất 1 Hiệp ước Liên minh hoặc Thương mại.",    "reward_gold": 350, "reward_legacy": 30.0, "progress": 0, "goal": 1,    "claimed": false},
+		{"id": "m_leg2",  "branch": "Triều Chính","tier": 2, "req": "m_dip1", "title": "Thịnh Trị Hoàng Triều","desc": "Mở khóa tổng cộng 4 Di Sản Văn Minh.",               "reward_gold": 650, "reward_legacy": 50.0, "progress": 0, "goal": 4,    "claimed": false},
+		{"id": "m_emp",   "branch": "Triều Chính","tier": 3, "req": "m_leg2", "title": "Ngai Vàng Vĩnh Cửu",  "desc": "Sở hữu từ 45 tỉnh trở lên trên Đại Thế Giới.",       "reward_gold": 1200,"reward_legacy": 90.0, "progress": 0, "goal": 45,   "claimed": false},
 	]
+	_sync_active_missions()
+	push_war_feed("Khởi nguyên %s · Năm %d" % [kingdoms[player_kingdom_idx]["title"], year], int(kingdoms[player_kingdom_idx]["capital_idx"]), "INFO")
 
-func _check_missions() -> void:
+func push_war_feed(text: String, pid: int = -1, tone: String = "INFO") -> void:
+	war_feed.push_front({"date": "%d Th%d" % [day, month], "text": text, "pid": pid, "tone": tone})
+	if war_feed.size() > 12:
+		war_feed.resize(12)
+
+func has_legacy(kid: int, lid: String) -> bool:
+	var arr: Array = k_legacies.get(kid, [])
+	return lid in arr
+
+func unlock_legacy(kid: int, lid: String) -> Dictionary:
+	var def: Dictionary = {}
+	for l in LEGACY_DEFS:
+		if String(l["id"]) == lid:
+			def = l
+			break
+	if def.is_empty():
+		return {"ok": false, "msg": "Di sản không tồn tại."}
+	if has_legacy(kid, lid):
+		return {"ok": false, "msg": "Đã mở khóa Di sản này rồi."}
+	var req := String(def["req"])
+	if req != "" and not has_legacy(kid, req):
+		return {"ok": false, "msg": "Cần mở khóa cấp Di sản trước đó trong nhánh %s!" % def["branch"]}
+	var cost := float(def["cost"])
+	if k_legacy_pts[kid] < cost:
+		return {"ok": false, "msg": "Cần %.0f Điểm Di Sản (Hiện có: %.0f)." % [cost, k_legacy_pts[kid]]}
+	k_legacy_pts[kid] -= cost
+	var arr: Array = k_legacies.get(kid, [])
+	arr.append(lid)
+	k_legacies[kid] = arr
+	if kid == player_kingdom_idx:
+		_log("DI SẢN VĂN MINH: Đã khai mở '%s' (%s)!" % [def["title"], def["effect"]])
+		push_war_feed("Khai mở Di sản: %s" % def["title"], int(kingdoms[kid]["capital_idx"]), "WIN")
+		_check_missions()
+	state_updated.emit()
+	return {"ok": true, "msg": "Đã khai mở Di Sản '%s': %s!" % [def["title"], def["effect"]]}
+
+func _sync_active_missions() -> void:
+	active_missions.clear()
+	for m in mission_tree:
+		if bool(m["claimed"]):
+			continue
+		var req := String(m["req"])
+		if req == "" or req in completed_missions:
+			active_missions.append(m)
+
+func is_mission_unlocked(m: Dictionary) -> bool:
+	var req := String(m["req"])
+	return req == "" or req in completed_missions
+
+func claim_mission_node(mid: String) -> Dictionary:
 	var pk := player_kingdom_idx
-	for i in range(active_missions.size() - 1, -1, -1):
-		var m: Dictionary = active_missions[i]
-		if m["id"] == "m_army":
-			m["progress"] = k_soldiers[pk]
-		if int(m["progress"]) >= int(m["goal"]):
+	_update_mission_progress()
+	for m in mission_tree:
+		if String(m["id"]) == mid:
+			if bool(m["claimed"]):
+				return {"ok": false, "msg": "Đã nhận thưởng nhiệm vụ này rồi."}
+			if not is_mission_unlocked(m):
+				return {"ok": false, "msg": "Cần hoàn thành nhiệm vụ tiền đề trước!"}
+			if int(m["progress"]) < int(m["goal"]):
+				return {"ok": false, "msg": "Chưa đạt mục tiêu (%d / %d)." % [int(m["progress"]), int(m["goal"])]}
+			m["claimed"] = true
 			k_gold[pk] += int(m["reward_gold"])
 			k_legacy_pts[pk] += float(m["reward_legacy"])
-			_log("HOÀN THÀNH MỤC TIÊU '%s': Nhận +%d Vàng và +%.0f Di Sản!" % [m["title"], int(m["reward_gold"]), float(m["reward_legacy"])])
-			completed_missions.append(m["id"])
-			active_missions.remove_at(i)
+			completed_missions.append(mid)
+			_log("HOÀN THÀNH NHIỆM VỤ '%s': +%d Vàng, +%.0f Di Sản!" % [m["title"], int(m["reward_gold"]), float(m["reward_legacy"])])
+			push_war_feed("Hoàn thành: %s (+%d Vàng)" % [m["title"], int(m["reward_gold"])], int(kingdoms[pk]["capital_idx"]), "WIN")
+			_sync_active_missions()
+			state_updated.emit()
+			return {"ok": true, "msg": "Hoàn thành '%s': +%d Vàng & +%.0f Di Sản!" % [m["title"], int(m["reward_gold"]), float(m["reward_legacy"])]}
+	return {"ok": false, "msg": "Không tìm thấy nhiệm vụ."}
+
+func _update_mission_progress() -> void:
+	var pk := player_kingdom_idx
+	var leg_cnt := (k_legacies.get(pk, []) as Array).size()
+	var dip_pacts := 0
+	for key in sparse_diplomacy.keys():
+		if _key_has(key, pk):
+			var d: Dictionary = sparse_diplomacy[key]
+			if String(d.get("status", "")) == "ALLIANCE" or bool(d.get("trade", false)):
+				dip_pacts += 1
+	for m in mission_tree:
+		match String(m["id"]):
+			"m_army", "m_heg":
+				m["progress"] = k_soldiers[pk]
+			"m_econ2":
+				m["progress"] = k_gold[pk]
+			"m_econ4":
+				m["progress"] = k_tech_level[pk]
+			"m_leg1", "m_leg2":
+				m["progress"] = leg_cnt
+			"m_dip1":
+				m["progress"] = dip_pacts
+			"m_emp":
+				m["progress"] = k_prov_count[pk]
+
+func _check_missions() -> void:
+	_update_mission_progress()
+	_sync_active_missions()
 
 func _advance_mission(mid: String, delta_val: int = 1) -> void:
-	for m in active_missions:
-		if m["id"] == mid:
+	for m in mission_tree:
+		var id_s := String(m["id"])
+		if id_s == mid or (mid == "m_econ" and id_s == "m_econ3"):
 			m["progress"] = int(m["progress"]) + delta_val
-			_check_missions()
-			return
+	_check_missions()
 
 func _bind_vietnamese_generals_to_armies() -> void:
 	if not dyn_sys:
@@ -692,7 +820,7 @@ func _process_armies_daily() -> bool:
 					lut_changed = true
 			elif p_own != own and is_at_war(own, p_own) and occ != own:
 				var fort_div := 1.0 + float(prov_fort[cur_pid]) * 0.95
-				var siege_bonus := 1.0 + float(a["siege"]) / 160.0
+				var siege_bonus := (1.0 + float(a["siege"]) / 160.0) * (1.18 if has_legacy(own, "mil_2") else 1.0)
 				prov_siege_pct[cur_pid] = minf(100.0, prov_siege_pct[cur_pid] + (14.0 * siege_bonus) / fort_div)
 				if prov_siege_pct[cur_pid] >= 100.0:
 					prov_occupied_by[cur_pid] = own
@@ -702,8 +830,10 @@ func _process_armies_daily() -> bool:
 					if own == player_kingdom_idx:
 						_advance_mission("m_conq", 1)
 						_log("CHIẾM ĐÓNG: Quân đoàn %s đã hạ thành %s (%s)!" % [String(a["general_name"]), get_province_name(cur_pid), kingdoms[p_own]["name"]])
+						push_war_feed("Hạ thành %s (%s)" % [get_province_name(cur_pid), kingdoms[p_own]["name"]], cur_pid, "WIN")
 						war_banner_triggered.emit("HẠ THÀNH %s" % get_province_name(cur_pid).to_upper(), "Tướng %s đã chiếm đóng tỉnh của %s!" % [String(a["general_name"]), kingdoms[p_own]["name"]], "WIN")
 					elif p_own == player_kingdom_idx:
+						push_war_feed("Thất thủ %s (bị %s chiếm)" % [get_province_name(cur_pid), kingdoms[own]["name"]], cur_pid, "LOSS")
 						war_banner_triggered.emit("THẤT THỦ %s" % get_province_name(cur_pid).to_upper(), "Quân %s đã chiếm đóng lãnh thổ của ngài!" % kingdoms[own]["name"], "LOSS")
 					lut_changed = true
 			else:
@@ -803,7 +933,10 @@ func _process_battles_daily() -> bool:
 		var ter := prov_terrain[pid]
 		var def_mult := 1.0 + (0.35 if ter == 2 else (0.20 if ter == 5 else (0.15 if ter == 1 else 0.0))) + float(prov_fort[pid]) * 0.20
 		var atk_mult := 1.0 + float(atk["general_atk"]) * 0.04 + float(k_tech_level[int(atk["owner"])]) * 0.05
+		if has_legacy(int(atk["owner"]), "mil_1"): atk_mult += 0.10
+		if has_legacy(int(atk["owner"]), "mil_4"): atk_mult += 0.15
 		def_mult += float(def["general_def"]) * 0.04 + float(k_tech_level[int(def["owner"])]) * 0.05
+		if has_legacy(int(def["owner"]), "mil_1"): def_mult += 0.10
 		if season_idx == 3:
 			atk_mult *= 0.85
 
@@ -910,8 +1043,15 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 			trade_pacts += 1
 	trade_g *= (1.0 + minf(0.60, float(trade_pacts) * 0.12))
 
-	var gross_g := tax_g * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0) + trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0) + maxf(0.0, vassal_g)
-	var marshal_disc := 1.0 - (float(pol_sys.get_council_skill(1)) * 0.03 if (pol_sys and kid == player_kingdom_idx) else 0.0)
+	var tax_leg_mul := (1.10 if has_legacy(kid, "adm_1") else 1.0) * (1.15 if has_legacy(kid, "adm_4") else 1.0)
+	var tr_leg_mul := (1.15 if has_legacy(kid, "eco_1") else 1.0) * (1.25 if has_legacy(kid, "eco_4") else 1.0)
+	var upk_leg_mul := 0.85 if has_legacy(kid, "mil_3") else 1.0
+	trade_g *= tr_leg_mul
+	if has_legacy(kid, "eco_2"): food_net *= 1.15
+	if has_legacy(kid, "eco_3"): iron_net *= 1.20
+	if has_legacy(kid, "dip_2") and vassal_g > 0.0: vassal_g *= 1.25
+	var gross_g := tax_g * tax_leg_mul * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0) + trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0) + maxf(0.0, vassal_g)
+	var marshal_disc := (1.0 - (float(pol_sys.get_council_skill(1)) * 0.03 if (pol_sys and kid == player_kingdom_idx) else 0.0)) * upk_leg_mul
 	var army_upkeep := float(k_soldiers[kid]) * 0.045 * marshal_disc
 	var debt_interest := float(econ_sys.get_monthly_interest(kid)) if econ_sys else 0.0
 	var goods_cost := gross_g * k_budget_goods[kid]
@@ -1237,6 +1377,7 @@ func declare_war(a: int, b: int) -> String:
 	_save_diplo(a, b, d)
 	_log("CHIẾN TRANH: %s tuyên chiến với %s!" % [kingdoms[a]["title"], kingdoms[b]["title"]])
 	if a == player_kingdom_idx or b == player_kingdom_idx:
+		push_war_feed("Chiến tranh: %s – %s" % [kingdoms[a]["name"], kingdoms[b]["name"]], int(kingdoms[b if a == player_kingdom_idx else a]["capital_idx"]), "WAR")
 		war_banner_triggered.emit("CHIẾN TRANH: %s – %s" % [String(kingdoms[a]["name"]).to_upper(), String(kingdoms[b]["name"]).to_upper()], "%s đã tuyên chiến với %s!" % [kingdoms[a]["title"], kingdoms[b]["title"]], "WAR")
 	lut_dirty.emit()
 	state_updated.emit()

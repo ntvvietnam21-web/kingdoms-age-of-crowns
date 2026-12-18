@@ -228,9 +228,9 @@ func rebuild_luts() -> void:
 		match map_mode:
 			"POLITICAL":
 				var base_k := Color(sim.kingdoms[occ if occ >= 0 else own]["color"])
-				# Unified Base Hue per Kingdom + subtle deterministic ±5.5% lightness variation per sub-province
-				var h_var := float(((pid * 37) % 11) - 5) * 0.011
-				col = Color.from_hsv(base_k.h, clampf(base_k.s * 1.10, 0.30, 0.66), clampf(base_k.v + h_var, 0.32, 0.72), 1.0)
+				# AoH3 Dark Earthy Historical Palette: trầm, đầm, độ bão hòa vừa phải để quân đội & viền vàng bật nổi!
+				var h_var := float(((pid * 37) % 11) - 5) * 0.009
+				col = Color.from_hsv(base_k.h, clampf(base_k.s * 0.80, 0.24, 0.52), clampf(base_k.v * 0.72 + h_var, 0.22, 0.48), 1.0)
 			"TERRAIN":
 				col = Color("#8f9482")
 			"RESOURCES":

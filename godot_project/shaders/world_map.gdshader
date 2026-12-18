@@ -59,8 +59,8 @@ void fragment() {
 
 	vec3 col;
 	if (pid <= 0) {
-		// Deep maritime blue ocean with subtle shallow-water coastal glow
-		vec3 deep_sea = mix(vec3(0.068, 0.118, 0.185), relief * vec3(0.68, 0.82, 0.98), 0.38);
+		// AoH3 Deep Dark Maritime Ocean + subtle shallow-water coastal halo
+		vec3 deep_sea = mix(vec3(0.042, 0.075, 0.125), relief * vec3(0.45, 0.58, 0.74), 0.32);
 		float coast_step = clamp(2.8 / max(zoom_level, 0.15), 3.0, 14.0);
 		vec2 cstep = (1.0 / map_tex_size) * coast_step;
 		float near_land = 0.0;
@@ -68,9 +68,9 @@ void fragment() {
 		if (decode_pid(uv + vec2(cstep.x, 0.0)) > 0) near_land += 0.25;
 		if (decode_pid(uv - vec2(0.0, cstep.y)) > 0) near_land += 0.25;
 		if (decode_pid(uv + vec2(0.0, cstep.y)) > 0) near_land += 0.25;
-		vec3 shallow_sea = vec3(0.14, 0.25, 0.34);
-		vec3 clean_sea = mix(deep_sea, shallow_sea, clamp(near_land * 0.75, 0.0, 0.65));
-		col = layer_geography ? clean_sea : vec3(0.075, 0.125, 0.185);
+		vec3 shallow_sea = vec3(0.095, 0.175, 0.245);
+		vec3 clean_sea = mix(deep_sea, shallow_sea, clamp(near_land * 0.70, 0.0, 0.58));
+		col = layer_geography ? clean_sea : vec3(0.045, 0.08, 0.13);
 	} else {
 		// Rich Painted 3D Relief Lighting (CK3-style depth)
 		vec3 nrm = normalize(vec3(nd.r * 2.0 - 1.0, nd.g * 2.0 - 1.0, 0.68));
