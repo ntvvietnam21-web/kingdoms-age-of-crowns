@@ -847,6 +847,7 @@ func step_day() -> void:
 			month = 1
 			year += 1
 			_step_year()
+			resolve_organic_ai_peace_treaties()
 			if hist_sys:
 				hist_sys.record_yearly_snapshot(self)
 		season_idx = ((month - 3 + 12) % 12) / 3
@@ -1847,6 +1848,39 @@ func sign_peace_treaty(winner_k: int, loser_k: int, demanded_pids: Array, vassal
 	lut_dirty.emit()
 	state_updated.emit()
 	return {"ok": true, "msg": "Ký Hòa ước thành công! Sáp nhập %d tỉnh, nhận +%d Vàng." % [annexed, paid]}
+
+# v3.6: HÒA ƯỚC AI TỰ ĐỘNG — THẾ GIỚI TIẾN HÓA HỮU CƠ QUA HÀNG CHỤC NĂM KHÔNG BỊ TREO CHIẾN TRANH
+func resolve_organic_ai_peace_treaties() -> int:
+	var settled := 0
+	var keys := sparse_diplomacy.keys()
+	for key in keys:
+		var d: Dictionary = sparse_diplomacy[key]
+		if String(d.get("status", "NEUTRAL")) != "WAR":
+			continue
+		var parts := String(key).split("__")
+		if parts.size() != 2:
+			continue
+		var ka := int(parts[0])
+		var kb := int(parts[1])
+		if ka == player_kingdom_idx or kb == player_kingdom_idx:
+			continue
+		var ws_a := get_war_score(ka, kb)
+		if absf(ws_a) < 35.0:
+			continue
+		var win_k := ka if ws_a >= 0.0 else kb
+		var lose_k := kb if ws_a >= 0.0 else ka
+		var occ := get_occupied_provinces(win_k, lose_k)
+		var take: Array = []
+		for i in range(mini(3, occ.size())):
+			take.append(occ[i])
+		var res := sign_peace_treaty(win_k, lose_k, take, false, 60)
+		if bool(res.get("ok", false)):
+			settled += 1
+			if hist_sys:
+				hist_sys.record_history(self, "WAR", win_k, -1, "Hòa ước %s – %s" % [kingdoms[win_k]["name"], kingdoms[lose_k]["name"]], "Sáp nhập %d tỉnh sau chiến tranh." % take.size())
+			if settled >= 6:
+				break
+	return settled
 
 # ==============================================================================
 # CONTEXTUAL ROYAL EVENTS (NHÂN QUẢ THẬT)

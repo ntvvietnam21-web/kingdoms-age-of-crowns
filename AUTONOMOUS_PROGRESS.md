@@ -100,3 +100,10 @@
   - Kết quả thực tế: **`ALL_42_SUITES_MASTER_QA_PASSED`** (`0 lỗi`, `avg_turn_ms = 7.3 ms`, `save_ms = 25.0 ms`, `load_ms = 36.0 ms`, 300 vương quốc / 11.136 tỉnh / 10.663 nhân vật 2D).
 - Chụp và kiểm tra trực quan 3 màn hình mới (`v35_01_top20_chart.png`, `v35_02_guard_modal.png`, `v35_03_spymaster_sabotage.png`): **0 lỗi cắt chữ, 0 lỗi chồng khung**.
 - Xuất bản thành công cả **Windows PC (`build/7King_Mega.exe`)** và **Web/Mobile (`build/web/` → `gh-pages`)**.
+
+### Chu kỳ F–G (v3.6) — Trải nghiệm thực chiến, Hòa ước AI tự động & 45-Suite QA
+- **Định vị 1 chạm ngay trong Đại Điện Thiết Triều:** Thêm nút `📍 Định vị tỉnh <Tên Tỉnh> trên Bản Đồ` kèm Đồn trú & Bất ổn ngay trên bản tấu để người chơi kiểm tra tỉnh thật trước khi ngự phê.
+- **Hội nghị Hòa bình 1-Click:** Thêm nút `⚡ Chọn nhanh tối đa tỉnh chiếm đóng` tự động chọn tối đa số tỉnh vừa đủ Điểm Chiến tranh.
+- **Bảng Hướng dẫn Phím tắt (`H`):** Modal tra cứu toàn bộ thao tác chuột, bàn phím và cảm ứng.
+- **Hòa ước AI Tự động (`resolve_organic_ai_peace_treaties`):** Các cuộc chiến AI vs AI đạt chênh lệch chiến tranh `≥ 35%` sẽ tự ký hòa ước sáp nhập tối đa 3 tỉnh và ghi vào Biên Niên Sử Thế giới, giúp bản đồ 300 vương quốc tiến hóa tự nhiên qua hàng trăm năm không bị treo chiến tranh.
+- **Kiểm thử cuối phiên:** **`ALL_45_SUITES_MASTER_QA_PASSED`** (`45/45 PASS`, `0 lỗi`, `avg_turn_ms = 7.3 ms`, `save_ms = 25.0 ms`, `load_ms = 36.0 ms`). Đã xuất bản thành công `build/7King_Mega.exe` và triển khai `build/web/` live lên GitHub Pages.

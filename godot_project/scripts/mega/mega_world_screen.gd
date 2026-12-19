@@ -1037,6 +1037,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_toggle_nav_group("TERRITORY")
 	elif ke.keycode == KEY_F8:
 		_toggle_nav_group("SYSTEM")
+	elif ke.keycode == KEY_H:
+		_show_shortcuts_modal()
 
 func _toggle_nav_group(gid: String) -> void:
 	if _nav_collapsed:
@@ -1974,6 +1976,14 @@ func _render_audience_card() -> void:
 	var sl := Label.new(); sl.text = String(pet["story"]); sl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sl.add_theme_font_size_override("font_size", 14); sl.add_theme_color_override("font_color", Color("#eae0cc"))
 	vb.add_child(sl)
+	var pet_pid := int(pet.get("pid", -1))
+	if pet_pid > 0:
+		var foc_b := Button.new()
+		foc_b.text = "📍 Định vị tỉnh %s trên Bản Đồ (Đồn trú: %d · Bất ổn: %.0f%%)" % [sim.get_province_name(pet_pid), sim.prov_garrison[pet_pid], sim.prov_unrest[pet_pid]]
+		foc_b.clip_text = true; foc_b.add_theme_font_size_override("font_size", 12)
+		_sbtn(foc_b, Color("#1f2e24"), Color("#2c4534"), Color("#78c49a"), Color("#d6ffe3"), 4)
+		foc_b.pressed.connect(func(): map_view.focus_on_province(pet_pid, 2.2))
+		vb.add_child(foc_b)
 
 	var opts: Array = pet["options"]
 	for oi in range(opts.size()):
@@ -2826,6 +2836,19 @@ func _render_peace_card() -> void:
 	var info := Label.new()
 	info.text = "Số tỉnh bạn đang chiếm đóng: %d tỉnh.\nChọn các tỉnh muốn sáp nhập vĩnh viễn:" % occ.size()
 	info.add_theme_font_size_override("font_size", 14); card_body.add_child(info)
+	if not occ.is_empty():
+		var qsel := Button.new()
+		qsel.text = "⚡ Chọn nhanh tối đa tỉnh chiếm đóng (trong mức %.0f điểm)" % maxf(0.0, ws)
+		qsel.clip_text = true; qsel.add_theme_font_size_override("font_size", 12)
+		_sbtn(qsel, Color("#2c2414"), Color("#45381e"), UI_TEXT_GOLD, UI_TEXT_GOLD, 4)
+		qsel.pressed.connect(func():
+			_peace_demands.clear()
+			var max_cnt := int(maxf(0.0, ws) / 7.0)
+			for i_o in range(mini(occ.size(), max_cnt)):
+				_peace_demands.append(occ[i_o])
+			_refresh_card()
+		)
+		card_body.add_child(qsel)
 
 	for pid in occ:
 		var cb := CheckBox.new()
@@ -3134,6 +3157,28 @@ func _open_modal(title_txt: String) -> void:
 	modal_vb.add_child(t)
 	modal_vb.add_child(HSeparator.new())
 	modal_overlay.visible = true
+
+func _show_shortcuts_modal() -> void:
+	_open_modal("HƯỚNG DẪN ĐIỀU KHIỂN & PHÍM TẮT (NHẤN H)")
+	var txt := Label.new()
+	txt.text = (
+		"• Space: Tạm dừng / Chạy thời gian thực\n" +
+		"• Chuột trái / Chạm: Chọn Tỉnh hoặc Đạo quân\n" +
+		"• Chuột phải: Ra lệnh hành quân A* (vẽ tuyến tiếp tế vàng)\n" +
+		"• Giữ chuột trái/giữa kéo hoặc WASD: Di chuyển bản đồ\n" +
+		"• Cuộn chuột / 2 ngón tay: Zoom xuyên 5 tầng (World → Closeup)\n" +
+		"• Phím 1 / 2 / 3 / 4: Đổi chế độ Bản đồ (Chính trị / Kinh tế / Quân sự / Ngoại giao)\n" +
+		"• F1 – F8: Mở nhanh 8 nhóm chức năng Quốc gia\n" +
+		"• Ctrl + F: Tìm nhanh Vương quốc hoặc tên Tỉnh tiếng Việt\n" +
+		"• Esc: Đóng bảng / Tắt cọ xây dựng"
+	)
+	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt.add_theme_font_size_override("font_size", 14)
+	modal_vb.add_child(txt)
+	var cls := Button.new(); cls.text = "Đã Hiểu"; cls.add_theme_font_size_override("font_size", 14)
+	_sbtn(cls, Color("#245938"), Color("#347a4f"), UI_TEXT_GOLD, Color("#ffffff"), 7)
+	cls.pressed.connect(func(): modal_overlay.visible = false)
+	modal_vb.add_child(cls)
 
 func _show_royal_guard_modal(aid: int) -> void:
 	var a := sim.get_army_by_id(aid)

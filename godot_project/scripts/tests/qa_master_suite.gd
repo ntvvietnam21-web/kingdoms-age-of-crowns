@@ -376,9 +376,25 @@ func _init() -> void:
 	var val_r := sim.exp_sys.validate_mega_world(sim)
 	assert(bool(val_r["ok"]) and int(val_r["checked_provinces"]) == sim.province_count, "QA FAIL S42: Lỗi toàn vẹn dữ liệu đại thế giới")
 
+	# Suite 43: Hòa ước AI tự động (resolve_organic_ai_peace_treaties) giúp thế giới tiến hóa tự nhiên
+	var ai_a := 1 if pk != 1 else 2
+	var ai_b := 3 if pk != 3 else 4
+	sim.declare_war(ai_a, ai_b)
+	sim._add_war_battle_score(ai_a, ai_b, 48.0)
+	var settled_n := sim.resolve_organic_ai_peace_treaties()
+	assert(settled_n >= 1 and not sim.is_at_war(ai_a, ai_b), "QA FAIL S43: Hòa ước AI tự động không giải quyết được chiến tranh thắng thế")
+
+	# Suite 44: Bản tấu Thiết Triều phải gắn với pid tỉnh hợp lệ để định vị 1 chạm
+	sim.court_pol_sys.generate_seasonal_petitions(sim)
+	assert(not sim.court_pol_sys.seasonal_petitions.is_empty() and int(sim.court_pol_sys.seasonal_petitions[0]["pid"]) > 0, "QA FAIL S44: Bản tấu Thiết triều thiếu pid tỉnh thật")
+
+	# Suite 45: Chuỗi thông báo tuyển quân không còn chứa 'Tỉnh #'
+	var rec_chk := sim.recruit_regiment(pk, cap, "inf", 1)
+	assert(bool(rec_chk["ok"]) and not ("Tỉnh #" in String(rec_chk["msg"])), "QA FAIL S45: Thông báo tuyển quân vẫn còn mã Tỉnh # thô")
+
 	var total_ms := float(Time.get_ticks_msec() - t0)
-	print("ALL_42_SUITES_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d snaps=%d guard=%s avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
+	print("ALL_45_SUITES_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d snaps=%d ai_peace=%d avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
 		sim.kingdom_count, sim.province_count, sim.dyn_sys.char_count, sim6.hist_sys.yearly_snapshots.size(),
-		String(test_a["guard_name"]), avg_turn_ms, save_ms, load_ms, total_ms
+		settled_n, avg_turn_ms, save_ms, load_ms, total_ms
 	])
 	quit(0)
