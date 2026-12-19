@@ -847,6 +847,8 @@ func step_day() -> void:
 			month = 1
 			year += 1
 			_step_year()
+			if hist_sys:
+				hist_sys.record_yearly_snapshot(self)
 		season_idx = ((month - 3 + 12) % 12) / 3
 		_step_month()
 		if month in [3, 6, 9, 12]:
@@ -903,7 +905,7 @@ func recruit_regiment(kid: int, pid: int, unit_type: String, batches: int = 1) -
 	if kid == player_kingdom_idx:
 		_check_missions()
 	state_updated.emit()
-	return {"ok": true, "msg": "Đã tuyển +%d %s tại Tỉnh #%d!" % [cm, u["label"], pid]}
+	return {"ok": true, "msg": "Đã tuyển +%d %s tại %s!" % [cm, u["label"], get_province_name(pid)]}
 
 func order_army_move(army_id: int, dest_pid: int) -> Dictionary:
 	var a := get_army_by_id(army_id)
@@ -920,12 +922,12 @@ func order_army_move(army_id: int, dest_pid: int) -> Dictionary:
 
 	var p := find_path_array(int(a["pid"]), dest_pid, 1800)
 	if p.size() <= 1:
-		return {"ok": false, "msg": "Không tìm thấy đường hành quân tới Tỉnh #%d." % dest_pid}
+		return {"ok": false, "msg": "Không tìm thấy đường hành quân tới %s." % get_province_name(dest_pid)}
 	a["path"] = p.slice(1)
 	a["target_pid"] = dest_pid
 	a["move_prog"] = 0.0
 	state_updated.emit()
-	return {"ok": true, "msg": "Đạo quân đang hành quân tới Tỉnh #%d (%d chặng)." % [dest_pid, a["path"].size()]}
+	return {"ok": true, "msg": "Đạo quân đang hành quân tới %s (%d chặng)." % [get_province_name(dest_pid), a["path"].size()]}
 
 func toggle_army_auto(army_id: int) -> bool:
 	var a := get_army_by_id(army_id)
@@ -1126,7 +1128,23 @@ func _order_shattered_retreat(loser_army: Dictionary, lose_k: int, battle_pid: i
 	loser_army["retreating"] = false
 	loser_army["morale"] = 32.0
 
+func choose_ai_army_tactic(a: Dictionary, pid: int, is_defender: bool) -> String:
+	var ter := prov_terrain[pid]
+	if is_defender and (ter == 2 or ter == 5 or prov_fort[pid] >= 2):
+		return "phalanx"
+	if int(a["cav"]) >= int(a["inf"]) * 0.45:
+		return "cavalry_charge"
+	if int(a["arc"]) >= int(a["inf"]) * 0.40 or ter == 1:
+		return "ambush"
+	if get_army_total(a) >= 1800:
+		return "envelopment"
+	return "phalanx"
+
 func _start_battle(atk: Dictionary, def: Dictionary, pid: int) -> void:
+	if int(atk["owner"]) != player_kingdom_idx:
+		atk["tactic"] = choose_ai_army_tactic(atk, pid, false)
+	if int(def["owner"]) != player_kingdom_idx:
+		def["tactic"] = choose_ai_army_tactic(def, pid, true)
 	prov_flags[pid] = 3
 	active_battles.append({
 		"pid": pid,
@@ -1994,7 +2012,13 @@ func search_world(query: String, limit: int = 18) -> Array:
 	if q.is_valid_int():
 		var pid := int(q)
 		if pid >= 1 and pid <= province_count:
-			out.append({"label": "Tỉnh #%d (%s)" % [pid, kingdoms[prov_owner[pid]]["name"]], "pid": pid})
+			out.append({"label": "%s (%s)" % [get_province_name(pid), kingdoms[prov_owner[pid]]["name"]], "pid": pid})
+	elif q.length() >= 2:
+		for pid in range(1, province_count + 1):
+			if get_province_name(pid).to_lower().contains(q):
+				out.append({"label": "%s (%s)" % [get_province_name(pid), kingdoms[prov_owner[pid]]["name"]], "pid": pid})
+				if out.size() >= limit:
+					return out
 	return out
 
 # ==============================================================================

@@ -330,9 +330,55 @@ func _init() -> void:
 	assert(sim5.prov_garrison[cap] == sim.prov_garrison[cap], "QA FAIL S35.5: Mất Quân đồn trú sau tải Save v13")
 	assert(avg_turn_ms < 8.5, "QA FAIL S35.6: Hiệu năng vượt ngưỡng 8.5ms/lượt (%.1f)" % avg_turn_ms)
 
+	# ==========================================================================
+	# SUITES 36-42: v3.3 -> v3.5 VERIFICATION (VIET SEARCH, AI TACTICS, CUSTOM GUARD,
+	# SPYMASTER SABOTAGE, YEARLY HISTORY CHART, PROCEDURAL SFX, INTEGRITY)
+	# ==========================================================================
+	# Suite 36: Tìm kiếm tỉnh bằng tên tiếng Việt thật (không dùng Tỉnh #)
+	var cap_name := sim.get_province_name(cap)
+	var s_res := sim.search_world(cap_name.substr(0, mini(5, cap_name.length())), 10)
+	assert(not s_res.is_empty() and not ("Tỉnh #" in String(s_res[0]["label"])), "QA FAIL S36: Tìm kiếm tỉnh tiếng Việt thất bại")
+
+	# Suite 37: AI chọn chiến thuật thông minh theo binh chủng & địa hình
+	var cav_a := {"inf": 200, "cav": 300, "arc": 50, "siege": 0}
+	assert(sim.choose_ai_army_tactic(cav_a, cap, false) == "cavalry_charge", "QA FAIL S37.1: AI kỵ binh phải chọn cavalry_charge")
+	var def_a := {"inf": 600, "cav": 50, "arc": 50, "siege": 0}
+	sim.prov_fort[cap] = 3
+	assert(sim.choose_ai_army_tactic(def_a, cap, true) == "phalanx", "QA FAIL S37.2: AI thủ pháo đài phải chọn phalanx")
+
+	# Suite 38: Tùy chỉnh tên & 3 đặc tính Cận Vệ Hoàng Gia
+	sim.k_gold[pk] = 3000; sim.k_iron[pk] = 400
+	var gd_custom := sim.form_royal_guard(int(test_a["id"]), "Hắc Long Cấm Vệ", ["siege_master", "forced_march", "unbreakable"])
+	assert(bool(gd_custom["ok"]) and String(test_a["guard_name"]) == "Hắc Long Cấm Vệ" and ("siege_master" in (test_a["guard_traits"] as Array)), "QA FAIL S38: Tùy chỉnh Cận Vệ thất bại")
+
+	# Suite 39: Trùm Tình Báo phái đi Đốt Kho Lương Địch (sabotage_supply)
+	sim.court_pol_sys.council_tasks[4] = {}
+	var sab_r := sim.court_pol_sys.dispatch_councilor(sim, 4, "sabotage_supply")
+	assert(bool(sab_r["ok"]), "QA FAIL S39.1: Phái Trùm Tình Báo đốt kho lương thất bại")
+	sim.court_pol_sys.monthly_tick(sim)
+	sim.court_pol_sys.monthly_tick(sim)
+	assert((sim.court_pol_sys.council_tasks[4] as Dictionary).is_empty(), "QA FAIL S39.2: Nhiệm vụ Đốt kho lương không hoàn tất sau 2 tháng")
+
+	# Suite 40: Biểu đồ Lịch sử Cường quốc theo năm & Save/Load
+	sim.hist_sys.record_yearly_snapshot(sim)
+	assert(sim.hist_sys.yearly_snapshots.size() >= 2, "QA FAIL S40.1: Thiếu snapshot lịch sử theo năm")
+	sim.save_delta_compressed("qa_v35_verify")
+	var sim6 := MegaSim.new(); sim6.load_mega_world(12345); sim6.load_delta_compressed("qa_v35_verify")
+	assert(sim6.hist_sys.yearly_snapshots.size() >= 2, "QA FAIL S40.2: Mất biểu đồ lịch sử sau tải Save v13")
+
+	# Suite 41: Hệ thống Âm thanh Trung cổ Procedural (9 SFX + BGM)
+	var sfx_node := SoundFxSys.new()
+	sfx_node._ready()
+	assert(sfx_node._sfx_war_horn != null and sfx_node._sfx_siege_drum != null and sfx_node._sfx_coin != null and sfx_node._sfx_parchment != null and sfx_node._sfx_sword != null, "QA FAIL S41: Thiếu SFX trung cổ procedural")
+	sfx_node.free()
+
+	# Suite 42: Toàn vẹn lãnh thổ 300 vương quốc / 11.136 tỉnh
+	var val_r := sim.exp_sys.validate_mega_world(sim)
+	assert(bool(val_r["ok"]) and int(val_r["checked_provinces"]) == sim.province_count, "QA FAIL S42: Lỗi toàn vẹn dữ liệu đại thế giới")
+
 	var total_ms := float(Time.get_ticks_msec() - t0)
-	print("ALL_35_SUITES_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d ranks17=%d guard_id=%d wonder_prog=%d avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
-		sim.kingdom_count, sim.province_count, sim.dyn_sys.char_count, MeritocracyRankSys.MIL_RANKS_17.size(),
-		int(sim5.k_guard_army_id.get(pk, -1)), w_prog, avg_turn_ms, save_ms, load_ms, total_ms
+	print("ALL_42_SUITES_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d snaps=%d guard=%s avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
+		sim.kingdom_count, sim.province_count, sim.dyn_sys.char_count, sim6.hist_sys.yearly_snapshots.size(),
+		String(test_a["guard_name"]), avg_turn_ms, save_ms, load_ms, total_ms
 	])
 	quit(0)

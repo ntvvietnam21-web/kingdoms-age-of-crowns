@@ -1383,6 +1383,11 @@ func _show_war_banner(title: String, subtitle: String, tone: String) -> void:
 	war_banner_sub.text = subtitle
 	war_banner_panel.visible = true
 	_war_banner_timer = 4.2
+	if sfx_sys:
+		if tone == "WIN":
+			sfx_sys.play_siege_drum()
+		else:
+			sfx_sys.play_war_horn()
 
 func _on_battle_clicked(bpid: int) -> void:
 	_live_battle_pid = bpid
@@ -1778,13 +1783,21 @@ func _set_res_cell(key: String, val_s: String, rate: int, tip: String) -> void:
 # CONTEXTUAL LEFT CARD RENDERER (AoH3 Country 4x3, Province, Budget, Build, Recruit, Peace)
 # ==============================================================================
 func _open_card(mode: String) -> void:
-	if sfx_sys: sfx_sys.play_click()
+	if sfx_sys:
+		if mode in ["AUDIENCE", "LAWS", "CHRONICLE", "POLICIES"]:
+			sfx_sys.play_parchment()
+		elif mode in ["BUDGET", "MARKET", "BUILD"]:
+			sfx_sys.play_coin_clink()
+		elif mode in ["RECRUIT", "LIVE_BATTLE", "MIL_CMD"]:
+			sfx_sys.play_sword_clash()
+		else:
+			sfx_sys.play_click()
 	if _card_mode != "HIDDEN" and _card_mode != mode:
 		_card_history.append(_card_mode)
 		if _card_history.size() > 10:
 			_card_history.remove_at(0)
 	_card_mode = mode
-	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else -560
+	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else (-640 if mode == "LAWS" else -560)
 	left_card.visible = true
 	left_card.modulate.a = 0.0
 	var tw := create_tween()
@@ -1898,6 +1911,20 @@ func _show_council_dispatch_modal(seat_idx: int) -> void:
 			_refresh_hud()
 		)
 		modal_vb.add_child(db)
+		# v3.5: Nhiệm vụ đặc biệt cho Trùm Tình Báo (seat 4): Đốt Kho Lương Địch!
+		if seat_idx == 4:
+			var sdef: Dictionary = RoyalCourtPolicySys.COUNCIL_TASKS["sabotage_supply"]
+			var sb := Button.new()
+			sb.text = "PHÁ HOẠI QUÂN SỰ: %s (-%d Vàng · %d Tháng)\n%s" % [String(sdef["label"]).to_upper(), int(sdef["cost"]), int(sdef["months"]), String(sdef["desc"])]
+			sb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; sb.add_theme_font_size_override("font_size", 14)
+			_sbtn(sb, Color("#521b1b"), Color("#752626"), Color("#f87171"), Color("#ffffff"), 8)
+			sb.pressed.connect(func():
+				var r := cps.dispatch_councilor(sim, seat_idx, "sabotage_supply")
+				_toast(String(r["msg"]))
+				modal_overlay.visible = false
+				_refresh_hud()
+			)
+			modal_vb.add_child(sb)
 
 	var bot := HBoxContainer.new(); bot.add_theme_constant_override("separation", 8); modal_vb.add_child(bot)
 	var chg := Button.new(); chg.text = "Thay Người Từ Danh Bạ Quan Tướng →"; chg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2197,6 +2224,36 @@ func _render_live_battle_card() -> void:
 	pbl.add_theme_font_size_override("font_size", 13)
 	pb.add_child(pbl)
 	card_body.add_child(pb)
+
+	# v3.3: Hiển thị khắc chế 4 Chiến Thuật trong trận + Đổi thế trận trực tiếp!
+	var atk_t := String(atk.get("tactic", "phalanx"))
+	var def_t := String(def.get("tactic", "phalanx"))
+	var atk_m := MegaSim.get_tactic_multiplier(atk_t, def_t)
+	var def_m := MegaSim.get_tactic_multiplier(def_t, atk_t)
+	var tac_l := Label.new()
+	var atk_tag := " (+20% KHẮC CHẾ!)" if atk_m > 1.05 else (" (-15% bị khắc)" if atk_m < 0.95 else "")
+	var def_tag := " (+20% KHẮC CHẾ!)" if def_m > 1.05 else (" (-15% bị khắc)" if def_m < 0.95 else "")
+	tac_l.text = "Thế trận: Công [%s%s]  vs  Thủ [%s%s]" % [
+		String(MegaSim.TACTIC_DEFS[atk_t]["short"]), atk_tag,
+		String(MegaSim.TACTIC_DEFS[def_t]["short"]), def_tag
+	]
+	tac_l.add_theme_font_size_override("font_size", 12)
+	tac_l.add_theme_color_override("font_color", UI_TEXT_GOLD)
+	card_body.add_child(tac_l)
+	var player_a_id := int(atk["id"]) if ak == sim.player_kingdom_idx else (int(def["id"]) if dk == sim.player_kingdom_idx else -1)
+	if player_a_id > 0:
+		var bthb := HBoxContainer.new(); bthb.add_theme_constant_override("separation", 4); card_body.add_child(bthb)
+		var cur_pt := atk_t if ak == sim.player_kingdom_idx else def_t
+		for tk in ["phalanx", "cavalry_charge", "envelopment", "ambush"]:
+			var td: Dictionary = MegaSim.TACTIC_DEFS[tk]
+			var btb := Button.new()
+			btb.text = String(td["short"]); btb.clip_text = true; btb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btb.tooltip_text = "%s\n%s" % [String(td["label"]), String(td["desc"])]
+			btb.add_theme_font_size_override("font_size", 11)
+			_sbtn(btb, Color("#3f3112") if cur_pt == tk else Color("#181922"), Color("#574318"), UI_TEXT_GOLD if cur_pt == tk else UI_BORDER, UI_TEXT_PRIMARY, 2)
+			var tid_s: String = tk
+			btb.pressed.connect(func(): _toast(String(sim.set_army_tactic(player_a_id, tid_s)["msg"])); _refresh_card())
+			bthb.add_child(btb)
 
 	# Đội hình 2 tuyến của 2 phe + Chân dung 2D Tướng lĩnh
 	var cols := HBoxContainer.new()
@@ -2571,10 +2628,11 @@ func _render_build_card() -> void:
 		b.pressed.connect(func(): _set_build_brush("" if _build_brush == bk else bk); _refresh_card())
 		hb.add_child(b)
 
-	var sl := Label.new(); sl.text = "TOP 5 TỈNH SINH LỜI NHẤT (XÂY THƯƠNG ĐIẾM 90 VÀNG)"; _title(sl, 15, Color("#f2d06b")); card_body.add_child(sl)
+	var bcost_m := 76 if sim.has_capital_surplus(sim.player_kingdom_idx, 1) else 90
+	var sl := Label.new(); sl.text = "TOP 5 TỈNH SINH LỜI NHẤT (XÂY THƯƠNG ĐIẾM %d VÀNG)" % bcost_m; _title(sl, 15, Color("#f2d06b")); card_body.add_child(sl)
 	for item in sim.get_best_build_provinces(sim.player_kingdom_idx, "market", 5):
 		var b := Button.new()
-		b.text = "Tỉnh #%d (%s · Dân %d · Cấp %d) → Nâng ngay" % [int(item["pid"]), item["loc"], int(item["pop"]), int(item["lv"])]
+		b.text = "%s (%s · Dân %s · Cấp %d) → Nâng ngay" % [sim.get_province_name(int(item["pid"])), item["loc"], _fmt_num(int(item["pop"])), int(item["lv"])]
 		b.icon = _ic("loc_trade"); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.add_theme_font_size_override("font_size", 13)
 		_sbtn(b, Color("#1f4232"), Color("#2c5e48"), Color("#78c49a"))
 		var tpid := int(item["pid"])
@@ -2640,12 +2698,12 @@ func _render_recruit_card() -> void:
 				thb.add_child(tb)
 			if not is_gd:
 				var gb := Button.new()
-				gb.text = "★ Phong Cận Vệ Hoàng Gia (220V · 60 Sắt · 3 Đặc tính)"
+				gb.text = "★ Tùy Chỉnh & Phong Cận Vệ Hoàng Gia (220V · 60 Sắt)"
 				gb.clip_text = true
 				gb.add_theme_font_size_override("font_size", 11)
 				_sbtn(gb, Color("#38280e"), Color("#543c16"), Color("#ffd700"), Color("#ffe88a"), 2)
 				var a_id2 := aid
-				gb.pressed.connect(func(): _toast(String(sim.form_royal_guard(a_id2, "Thiên Tử Cận Vệ Quân", ["ironclad", "forced_march", "unbreakable"])["msg"])); _refresh_card())
+				gb.pressed.connect(func(): _show_royal_guard_modal(a_id2))
 				avb.add_child(gb)
 			card_body.add_child(ap)
 
@@ -2771,7 +2829,7 @@ func _render_peace_card() -> void:
 
 	for pid in occ:
 		var cb := CheckBox.new()
-		cb.text = "Sáp nhập Tỉnh #%d (%s · 7 điểm)" % [pid, MegaSim.LOCATION_LABELS[sim.prov_loc[pid]]]
+		cb.text = "Sáp nhập %s (%s · 7 điểm)" % [sim.get_province_name(pid), MegaSim.LOCATION_LABELS[sim.prov_loc[pid]]]
 		cb.button_pressed = (pid in _peace_demands)
 		cb.add_theme_font_size_override("font_size", 14)
 		var p_id := pid
@@ -2799,9 +2857,60 @@ func _render_peace_card() -> void:
 	)
 	card_body.add_child(send_b)
 
+class _PowerChartControl extends Control:
+	var snaps: Array = []
+	var player_name: String = ""
+	var font_ref: Font = null
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		draw_rect(r, Color(0.06, 0.06, 0.09, 0.96), true)
+		draw_rect(r, Color(0.77, 0.63, 0.35, 0.55), false, 1.2)
+		var pad_l := 34.0; var pad_r := 14.0; var pad_t := 24.0; var pad_b := 22.0
+		var gw := maxf(20.0, size.x - pad_l - pad_r)
+		var gh := maxf(20.0, size.y - pad_t - pad_b)
+		if font_ref:
+			draw_string(font_ref, Vector2(10, 16), "BIỂU ĐỒ LÃNH THỔ THEO NĂM:  ■ %s (Vàng)   ■ Cường Quốc #1 (Đỏ)" % player_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#e5c178"))
+		for gi in range(4):
+			var gy := pad_t + gh * float(gi) / 3.0
+			draw_line(Vector2(pad_l, gy), Vector2(pad_l + gw, gy), Color(1.0, 1.0, 1.0, 0.10), 1.0)
+		if snaps.is_empty():
+			return
+		var max_v := 10.0
+		for s in snaps:
+			max_v = maxf(max_v, maxf(float(s["p_provs"]), float(s["top_provs"])))
+		if font_ref:
+			draw_string(font_ref, Vector2(4, pad_t + 5), "%d" % int(max_v), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a8a29e"))
+			draw_string(font_ref, Vector2(4, pad_t + gh), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a8a29e"))
+			draw_string(font_ref, Vector2(pad_l, size.y - 6), "Năm %d" % int(snaps[0]["year"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a8a29e"))
+			draw_string(font_ref, Vector2(pad_l + gw - 48, size.y - 6), "Năm %d" % int(snaps[snaps.size() - 1]["year"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a8a29e"))
+		var cnt := snaps.size()
+		var pts_p := PackedVector2Array()
+		var pts_t := PackedVector2Array()
+		for i in range(cnt):
+			var fx := (float(i) / float(maxi(1, cnt - 1))) if cnt > 1 else 0.5
+			var x := pad_l + fx * gw
+			var yp := pad_t + gh * (1.0 - float(snaps[i]["p_provs"]) / max_v)
+			var yt := pad_t + gh * (1.0 - float(snaps[i]["top_provs"]) / max_v)
+			pts_p.append(Vector2(x, yp))
+			pts_t.append(Vector2(x, yt))
+		if cnt == 1:
+			draw_circle(pts_t[0], 4.5, Color("#f87171"))
+			draw_circle(pts_p[0], 4.5, Color("#f2d06b"))
+		else:
+			draw_polyline(pts_t, Color("#f87171"), 2.0, true)
+			draw_polyline(pts_p, Color("#f2d06b"), 2.4, true)
+
 func _render_top20_card() -> void:
 	card_title.text = "Top 20 Đại Cường Quốc"
-	card_subtitle.text = "Xếp hạng toàn cầu theo Lãnh thổ, Quân lực & Công nghệ"
+	card_subtitle.text = "Xếp hạng toàn cầu theo Lãnh thổ, Quân lực & Biểu đồ Lịch sử"
+	if sim.hist_sys and not sim.hist_sys.yearly_snapshots.is_empty():
+		var chart := _PowerChartControl.new()
+		chart.custom_minimum_size = Vector2(0, 128)
+		chart.snaps = sim.hist_sys.yearly_snapshots
+		chart.player_name = String(sim.kingdoms[sim.player_kingdom_idx]["name"])
+		chart.font_ref = get_theme_default_font()
+		card_body.add_child(chart)
 	var rank := 1
 	for item in sim.get_top_great_powers(20):
 		var ki := int(item["idx"])
@@ -3026,11 +3135,67 @@ func _open_modal(title_txt: String) -> void:
 	modal_vb.add_child(HSeparator.new())
 	modal_overlay.visible = true
 
+func _show_royal_guard_modal(aid: int) -> void:
+	var a := sim.get_army_by_id(aid)
+	if a.is_empty():
+		return
+	_open_modal("THÀNH LẬP QUÂN ĐOÀN CẬN VỆ HOÀNG GIA")
+	var sub := Label.new()
+	sub.text = "Đặt tên danh hiệu & chọn tối đa 3 Đặc tính tinh nhuệ cho quân đoàn %s (Chi phí: 220 Vàng · 60 Sắt):" % String(a["general_name"])
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_size_override("font_size", 14)
+	modal_vb.add_child(sub)
+	var name_in := LineEdit.new()
+	name_in.text = "Thiên Tử Cận Vệ Quân"
+	name_in.placeholder_text = "Nhập tên Quân đoàn Cận Vệ..."
+	name_in.add_theme_font_size_override("font_size", 15)
+	modal_vb.add_child(name_in)
+	var picked: Array[String] = ["ironclad", "forced_march", "unbreakable"]
+	var cbs: Dictionary = {}
+	for tk in ["ironclad", "forced_march", "siege_master", "unbreakable"]:
+		var td: Dictionary = MegaSim.GUARD_TRAIT_DEFS[tk]
+		var cb := CheckBox.new()
+		cb.text = "%s — %s" % [String(td["label"]), String(td["desc"])]
+		cb.button_pressed = (tk in picked)
+		cb.add_theme_font_size_override("font_size", 14)
+		var t_key: String = tk
+		cb.toggled.connect(func(on: bool):
+			if on:
+				if not (t_key in picked):
+					if picked.size() >= 3:
+						var drop: String = picked[0]
+						picked.remove_at(0)
+						if cbs.has(drop):
+							(cbs[drop] as CheckBox).set_pressed_no_signal(false)
+					picked.append(t_key)
+			else:
+				picked.erase(t_key)
+		)
+		cbs[tk] = cb
+		modal_vb.add_child(cb)
+	var bhb := HBoxContainer.new(); bhb.add_theme_constant_override("separation", 10); modal_vb.add_child(bhb)
+	var ok_b := Button.new(); ok_b.text = "★ Phong Cận Vệ (220V · 60 Sắt)"; ok_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ok_b.add_theme_font_size_override("font_size", 14)
+	_sbtn(ok_b, Color("#4a3610"), Color("#6b4f18"), Color("#ffd700"), Color("#fff7d6"), 8)
+	ok_b.pressed.connect(func():
+		var res := sim.form_royal_guard(aid, name_in.text, picked)
+		modal_overlay.visible = false
+		if bool(res["ok"]) and sfx_sys:
+			sfx_sys.play_war_horn()
+		_toast(String(res["msg"]))
+		_refresh_hud()
+		_refresh_card()
+	)
+	var can_b := Button.new(); can_b.text = "Hủy"; can_b.add_theme_font_size_override("font_size", 14)
+	_sbtn(can_b, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER, UI_TEXT_PRIMARY, 8)
+	can_b.pressed.connect(func(): modal_overlay.visible = false)
+	bhb.add_child(ok_b); bhb.add_child(can_b)
+
 func _show_battle_report_modal(rep: Dictionary) -> void:
 	_open_modal("CHIẾN THẮNG!" if bool(rep["player_won"]) else "THẤT BẠI TRÊN CHIẾN TRƯỜNG")
 	var body := Label.new()
-	body.text = "Địa điểm: Tỉnh #%d (%s)\nBên Thắng: %s\nBên Thua: %s\n\nTổn thất Công (%s): -%d lính (còn %d)\nTổn thất Thủ (%s): -%d lính (còn %d)" % [
-		int(rep["pid"]), rep["terrain"], rep["winner"], rep["loser"],
+	body.text = "Địa điểm: %s (%s)\nBên Thắng: %s\nBên Thua: %s\n\nTổn thất Công (%s): -%d lính (còn %d)\nTổn thất Thủ (%s): -%d lính (còn %d)" % [
+		String(rep.get("prov_name", sim.get_province_name(int(rep["pid"])))), rep["terrain"], rep["winner"], rep["loser"],
 		rep["atk_name"], int(rep["atk_loss"]), int(rep["atk_left"]),
 		rep["def_name"], int(rep["def_loss"]), int(rep["def_left"])
 	]

@@ -69,3 +69,34 @@
 - Bổ sung màn hình **Tùy chọn 3/4 đặc tính Cận Vệ & Đặt tên tùy chỉnh** ngay trong modal phong Cận Vệ (hiện đang dùng tổ hợp 3 đặc tính mặc định tối ưu khi bấm 1 chạm).
 - Thêm **Âm thanh hiệu ứng chiến trận & Thiết triều** (tiếng trống khai chiến, tiếng kèn hạ thành, tiếng giấy cuộn khi mở Thiết triều) trong `sound_fx_sys.gd`.
 - Bổ sung **Bảng So Sánh Cường Quốc có Biểu đồ Đường lịch sử** (GDP, Dân số, Quân lực theo năm từ `hist_sys`).
+
+---
+
+## PHIÊN TỰ ĐỘNG #2 (`/goal`) — NÂNG CẤP v3.3 → v3.5
+
+### Chu kỳ A — Kiểm toán sâu & Loại bỏ 100% mã `Tỉnh #xxxx` còn sót
+- Quét toàn bộ 37 file `.gd`, phát hiện và thay toàn bộ **10 vị trí hiển thị mã tỉnh thô `Tỉnh #%d`** sang tên tỉnh Việt hóa thật (`sim.get_province_name(pid)`) trong tuyển quân, lệnh hành quân, Macro Builder, Hội nghị Hòa bình, Báo cáo Chiến trận và World Editor.
+- Nâng cấp `search_world()` hỗ trợ tìm kiếm trực tiếp theo **tên tỉnh tiếng Việt** trên toàn bộ 11.136 tỉnh.
+
+### Chu kỳ B (v3.3) — Modal Cận Vệ Hoàng Gia, Chiến thuật trong Trận & AI Thông minh
+- **Modal Tùy Chỉnh Cận Vệ Hoàng Gia (`_show_royal_guard_modal`)**: Cho phép đặt tên danh hiệu riêng và tự chọn bất kỳ **3/4 đặc tính tinh nhuệ** (*Thiết Giáp Bất Bại*, *Hành Quân Thần Tốc*, *Phá Thành Siêu Tốc*, *Hào Khí Bất Khuất*).
+- **Chiến Thuật Khắc Chế ngay trong Trận Đánh Trực Tiếp (`_render_live_battle_card`)**: Hiển thị thế trận cả 2 phe, báo hiệu `+20% KHẮC CHẾ` / `-15% bị khắc` và cho phép người chơi đổi thế trận ngay giữa trận!
+- **AI Chọn Chiến Thuật Thông Minh (`choose_ai_army_tactic`)**: Các vương quốc AI tự chọn đội hình phù hợp theo cơ cấu binh chủng (Kỵ binh → `cavalry_charge`, Cung thủ/Rừng → `ambush`, Thủ pháo đài/Núi → `phalanx`, Quân đông → `envelopment`).
+
+### Chu kỳ C (v3.4) — Hệ Thống Âm Thanh Trung Cổ Procedural (`sound_fx_sys.gd`)
+- Tổng hợp mới **5 hiệu ứng âm thanh trung cổ 100% Procedural (0 KB file nặng, chạy mượt trên PC / Web / iPhone Safari)**:
+  - `play_war_horn()` (Tù và khai chiến / cảnh báo chiến sự)
+  - `play_siege_drum()` (Trống trận & kèn chiến thắng khi hạ thành / thắng trận)
+  - `play_coin_clink()` (Tiếng tiền vàng khi mở Ngân sách / Thị trường / Xây dựng)
+  - `play_parchment()` (Tiếng cuộn giấy da khi mở Thiết Triều / Luật Pháp / Biên Niên Sử)
+  - `play_sword_clash()` (Tiếng gươm giáo khi mở Tuyển quân / Giao tranh)
+
+### Chu kỳ D (v3.5) — Biểu Đồ Lịch Sử Cường Quốc & Gián Điệp Đốt Kho Lương
+- **Biểu Đồ Lịch Sử Cường Quốc (`_PowerChartControl` + `hist_sys.yearly_snapshots`)**: Tự động ghi nhận số tỉnh, vàng, quân lực mỗi năm (lưu trong Save v13) và vẽ biểu đồ đường đa tuyến so sánh Vương quốc người chơi vs Cường quốc #1 ngay trong bảng Top 20 Cường Quốc.
+- **Nhiệm Vụ Gián Điệp Cắt Đường Lương (`sabotage_supply`)**: Mở thêm lựa chọn *"Phá Hoại Quân Sự: Đốt Kho Lương Địch"* (`-45 Vàng · 2 Tháng`) cho Trùm Tình Báo, liên kết trực tiếp Hội đồng Hoàng gia với hệ thống Đường tiếp tế BFS (đưa toàn bộ quân địch đang giao chiến về `0` ngày lương và `-18` Sĩ khí!).
+
+### Chu kỳ E — Kiểm thử 42-Suite Master QA & Ảnh Kiểm Chứng Thực Tế
+- Mở rộng bộ kiểm thử tự động [qa_master_suite.gd](file:///c:/Users/ntvvi/Downloads/7King/godot_project/scripts/tests/qa_master_suite.gd) từ **35 → 42 Suites**:
+  - Kết quả thực tế: **`ALL_42_SUITES_MASTER_QA_PASSED`** (`0 lỗi`, `avg_turn_ms = 7.3 ms`, `save_ms = 25.0 ms`, `load_ms = 36.0 ms`, 300 vương quốc / 11.136 tỉnh / 10.663 nhân vật 2D).
+- Chụp và kiểm tra trực quan 3 màn hình mới (`v35_01_top20_chart.png`, `v35_02_guard_modal.png`, `v35_03_spymaster_sabotage.png`): **0 lỗi cắt chữ, 0 lỗi chồng khung**.
+- Xuất bản thành công cả **Windows PC (`build/7King_Mega.exe`)** và **Web/Mobile (`build/web/` → `gh-pages`)**.

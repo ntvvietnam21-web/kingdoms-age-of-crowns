@@ -21,6 +21,7 @@ const COUNCIL_TASKS := {
 	"trade_envoy": {"label": "Phái Đoàn Thương Sứ",    "months": 3, "cost": 45, "desc": "Hoàn tất sau 3 tháng: +260 Vàng thương mại & +12 Điểm Di sản."},
 	"pacify_folk": {"label": "Tuần Du An Dân",         "months": 2, "cost": 30, "desc": "Hoàn tất sau 2 tháng: Giảm bất ổn các tỉnh & +8 Hài lòng dân."},
 	"anti_corrupt":{"label": "Thanh Trừng Quan Tham",  "months": 2, "cost": 35, "desc": "Hoàn tất sau 2 tháng: -8% Tham nhũng & +6 Trung thành triều đình."},
+	"sabotage_supply":{"label": "Đốt Kho Lương Địch",  "months": 2, "cost": 45, "desc": "Hoàn tất sau 2 tháng: Cắt sạch lương thảo (0 ngày) & -18 Sĩ khí quân địch đang giao chiến!"},
 	"diplo_tour":  {"label": "Sứ Bộ Hòa Hảo Lân Bang", "months": 2, "cost": 30, "desc": "Hoàn tất sau 2 tháng: +12 Điểm Ngoại giao & +15 Quan hệ láng giềng."},
 }
 
@@ -308,6 +309,20 @@ func _complete_council_task(sim: MegaSim, pk: int, tid: String, cname: String) -
 		"anti_corrupt":
 			if sim.pol_sys: sim.pol_sys.k_corruption[pk] = maxf(0.0, sim.pol_sys.k_corruption[pk] - 8.0)
 			msg = "%s hoàn tất Thanh Trừng Tham Nhũng (-8%% Tham nhũng)!" % cname
+		"sabotage_supply":
+			var enemies := sim.get_war_enemies(pk)
+			var hit_cnt := 0
+			for ek in enemies:
+				for ea in sim.get_armies_of_kingdom(ek):
+					ea["supply_days"] = 0
+					ea["supply_ok"] = false
+					ea["morale"] = maxf(8.0, float(ea["morale"]) - 18.0)
+					hit_cnt += 1
+			if hit_cnt > 0:
+				msg = "%s đốt sạch kho lương của %d đạo quân địch (0 ngày lương, -18 Sĩ khí)!" % [cname, hit_cnt]
+			else:
+				sim.k_legacy_pts[pk] += 12.0
+				msg = "%s thu thập tình báo biên giới (+12 Điểm Di Sản)!" % cname
 		"diplo_tour":
 			sim.k_diplo_pts[pk] = minf(100.0, sim.k_diplo_pts[pk] + 12.0)
 			for nb in sim.k_adj_kingdoms[pk]:
