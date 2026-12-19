@@ -54,6 +54,7 @@ var council_cids: Array[int] = [-1, -1, -1, -1, -1, -1]
 var council_tasks: Array = [] # size 6: {task_id, months_left, total_months} or {}
 var active_policies: Array[String] = [] # tối đa 6 policy IDs
 var seasonal_petitions: Array = [] # [{id, petitioner_cid, name, role, title, story, pid, options: Array}]
+var journal_entries: Array = [] # v2.6 Victoria 3 Style Sổ Tay Biến Cố Quốc Gia
 var _next_pet_id := 1
 
 func init_for_world(sim: MegaSim) -> void:
@@ -64,8 +65,36 @@ func init_for_world(sim: MegaSim) -> void:
 	active_policies = ["pol_agri", "pol_patrol"] # Khởi đầu 2 chính sách cơ bản (còn 4 ô trống để người chơi tự chọn!)
 	seasonal_petitions.clear()
 	_next_pet_id = 1
+	_init_journal_entries()
 	sync_council_seats(sim)
 	generate_seasonal_petitions(sim)
+
+func _init_journal_entries() -> void:
+	journal_entries = [
+		{"id": "j_stability", "title": "Ổn Định Xã Tắc", "desc": "Giữ bất ổn Thủ đô < 25% trong 6 tháng liên tiếp", "progress": 0, "target": 6, "active": true, "completed": false, "reward": "+15 Di Sản, +8 Chính danh"},
+		{"id": "j_granary", "title": "Kho Lương Trù Phú", "desc": "Tích trữ đạt 900 Lương thực toàn quốc", "progress": 0, "target": 900, "active": true, "completed": false, "reward": "+120 Vàng, +5 Hài lòng"},
+		{"id": "j_clean_court", "title": "Triều Đình Liêm Chính", "desc": "Hạ Tham nhũng xuống dưới 12%", "progress": 0, "target": 100, "active": true, "completed": false, "reward": "+150 Vàng, +10 Trung thành"},
+		{"id": "j_wonder", "title": "Kỳ Quan Hoàng Gia", "desc": "Khởi công Đại Kỳ Quan (250 Vàng) và hoàn thành 100%", "progress": 0, "target": 100, "active": false, "completed": false, "reward": "+30 Di Sản, +15 Chính danh, +10 Thịnh vượng"},
+	]
+
+func start_royal_wonder(sim: MegaSim) -> Dictionary:
+	var pk := sim.player_kingdom_idx
+	for je in journal_entries:
+		if String(je["id"]) == "j_wonder":
+			if bool(je["completed"]):
+				return {"ok": false, "msg": "Kỳ Quan Hoàng Gia đã hoàn thành!"}
+			if bool(je["active"]):
+				return {"ok": false, "msg": "Kỳ Quan Hoàng Gia đang được xây dựng (%d%%)." % int(je["progress"])}
+			if sim.k_gold[pk] < 250:
+				return {"ok": false, "msg": "Cần 250 Vàng để khởi công Kỳ Quan Hoàng Gia."}
+			sim.k_gold[pk] -= 250
+			je["active"] = true
+			je["progress"] = 10
+			sim._log("ĐẠI CÔNG TRÌNH: Khởi công Kỳ Quan Hoàng Gia tại Thủ đô!")
+			sim.push_war_feed("Khởi công Kỳ Quan Hoàng Gia (10%)", int(sim.kingdoms[pk]["capital_idx"]), "WIN")
+			sim.state_updated.emit()
+			return {"ok": true, "msg": "Đã khởi công Kỳ Quan Hoàng Gia (-250 Vàng, tiến độ tăng mỗi tháng)!"}
+	return {"ok": false, "msg": "Không tìm thấy dự án Kỳ Quan."}
 
 func sync_council_seats(sim: MegaSim) -> void:
 	if not sim.dyn_sys:
@@ -200,6 +229,59 @@ func monthly_tick(sim: MegaSim) -> void:
 			var cname := sim.dyn_sys.c_name[cid] if (cid >= 0 and sim.dyn_sys) else String(COUNCIL_SEATS[si]["title"])
 			_complete_council_task(sim, pk, tid, cname)
 			council_tasks[si] = {}
+
+	# 3. Cập nhật Sổ Tay Biến Cố Quốc Gia (v2.6 Journal Entries)
+	_tick_journal_entries(sim, pk)
+
+func _tick_journal_entries(sim: MegaSim, pk: int) -> void:
+	var cap := int(sim.kingdoms[pk]["capital_idx"])
+	var corr := sim.pol_sys.k_corruption[pk] if sim.pol_sys else 10.0
+	for je in journal_entries:
+		if bool(je["completed"]) or not bool(je["active"]):
+			continue
+		var jid := String(je["id"])
+		match jid:
+			"j_stability":
+				if sim.prov_unrest[cap] < 25.0:
+					je["progress"] = mini(int(je["target"]), int(je["progress"]) + 1)
+				else:
+					je["progress"] = maxi(0, int(je["progress"]) - 1)
+				if int(je["progress"]) >= int(je["target"]):
+					je["completed"] = true
+					sim.k_legacy_pts[pk] += 15.0
+					if sim.pol_sys: sim.pol_sys.k_legitimacy[pk] = minf(100.0, sim.pol_sys.k_legitimacy[pk] + 8.0)
+					sim._log("SỔ TAY BIẾN CỐ: Hoàn thành 'Ổn Định Xã Tắc' (+15 Di Sản, +8 Chính danh)!")
+					sim.push_war_feed("Hoàn thành Biến cố: Ổn Định Xã Tắc!", cap, "WIN")
+			"j_granary":
+				je["progress"] = mini(int(je["target"]), sim.k_food[pk])
+				if sim.k_food[pk] >= int(je["target"]):
+					je["completed"] = true
+					sim.k_gold[pk] += 120
+					if sim.prov_sys:
+						for pid in range(1, sim.province_count + 1):
+							if sim.prov_owner[pid] == pk:
+								sim.prov_sys.prov_satisfaction[pid] = minf(100.0, sim.prov_sys.prov_satisfaction[pid] + 5.0)
+					sim._log("SỔ TAY BIẾN CỐ: Hoàn thành 'Kho Lương Trù Phú' (+120 Vàng, +5 Hài lòng)!")
+					sim.push_war_feed("Hoàn thành Biến cố: Kho Lương Trù Phú!", cap, "WIN")
+			"j_clean_court":
+				var pct := clampi(int((30.0 - corr) / 18.0 * 100.0), 0, 100)
+				je["progress"] = pct
+				if corr < 12.0:
+					je["completed"] = true
+					je["progress"] = 100
+					sim.k_gold[pk] += 150
+					sim._log("SỔ TAY BIẾN CỐ: Hoàn thành 'Triều Đình Liêm Chính' (+150 Vàng)!")
+					sim.push_war_feed("Hoàn thành Biến cố: Triều Đình Liêm Chính!", cap, "WIN")
+			"j_wonder":
+				var step := 10 + (4 if sim.k_gold[pk] > 300 else 0)
+				je["progress"] = mini(100, int(je["progress"]) + step)
+				if int(je["progress"]) >= 100:
+					je["completed"] = true
+					sim.k_legacy_pts[pk] += 30.0
+					if sim.pol_sys: sim.pol_sys.k_legitimacy[pk] = minf(100.0, sim.pol_sys.k_legitimacy[pk] + 15.0)
+					sim.prov_prosperity[cap] = minf(100.0, sim.prov_prosperity[cap] + 10.0)
+					sim._log("KỲ QUAN HOÀNG GIA KHÁNH THÀNH tại %s (+30 Di Sản, +15 Chính danh)!" % sim.get_province_name(cap))
+					sim.push_war_feed("Khánh thành Kỳ Quan Hoàng Gia!", cap, "WIN")
 
 func _complete_council_task(sim: MegaSim, pk: int, tid: String, cname: String) -> void:
 	var msg := ""
@@ -401,6 +483,15 @@ func get_active_alerts(sim: MegaSim) -> Array:
 			idle_cnt += 1
 	if idle_cnt > 0:
 		out.append({"id": "ROSTER", "label": "%d Đại Thần Đang Rảnh" % idle_cnt, "icon": "res_population", "bg": Color("#163326"), "brd": Color("#4ade80"), "action": "OFFICER_ROSTER", "pid": -1})
+	if sim.law_sys:
+		for ar in sim.law_sys.active_reforms:
+			if int(ar["kid"]) == pk and not (ar.get("pending_debate", {}) as Dictionary).is_empty():
+				out.append({"id": "LAW_DEBATE", "label": "Tranh Luận Luật: %s" % ar["label"], "icon": "ui_crown", "bg": Color("#4a2511"), "brd": Color("#fbbf24"), "action": "LAWS", "pid": -1})
+				break
+	for a in sim.get_armies_of_kingdom(pk):
+		if int(a.get("supply_days", 30)) <= 8:
+			out.append({"id": "STARVE", "label": "Đạo Quân Thiếu Lương (%d ngày)!" % int(a.get("supply_days", 0)), "icon": "res_food", "bg": Color("#5c1919"), "brd": Color("#f87171"), "action": "MILITARY", "pid": int(a["pid"])})
+			break
 	return out
 
 func export_state() -> Dictionary:
@@ -409,6 +500,7 @@ func export_state() -> Dictionary:
 		"council_tasks": council_tasks,
 		"active_policies": active_policies,
 		"seasonal_petitions": seasonal_petitions,
+		"journal_entries": journal_entries,
 		"next_pet_id": _next_pet_id,
 	}
 
@@ -426,5 +518,8 @@ func import_state(d: Dictionary, sim: MegaSim) -> void:
 	for p in d.get("active_policies", []):
 		active_policies.append(String(p))
 	seasonal_petitions = d.get("seasonal_petitions", [])
+	journal_entries = d.get("journal_entries", [])
+	if journal_entries.is_empty():
+		_init_journal_entries()
 	_next_pet_id = int(d.get("next_pet_id", 1))
 	sync_council_seats(sim)

@@ -741,8 +741,55 @@ func _draw() -> void:
 			if placed_ok or is_player:
 				_draw_map_label(tfont, final_tpos, kname, fsz, Color("#FFE875") if is_player else Color("#F3EFE6"), inv_z, 1.9)
 
-	# 2. CẤP 3, 4, 5 — CHỮ TỈNH SERIF GIÃN CHỮ MỰC CHÌM + THẺ CÔNG TRÌNH ĐÓNG KHUNG (CHUẨN ẢNH MẪU!)
+	# 2. CẤP 3, 4, 5 — MẠNG LƯỚI ĐƯỜNG GIAO THÔNG CỔ (EU5) + CHỮ TỈNH SERIF GIÃN CHỮ MỰC CHÌM
 	if lod == "PROVINCE" or lod == "DETAILED" or lod == "CLOSEUP":
+		# v2.8: Đường giao thông cổ nối Thủ đô & Đại thành thị trong cùng quốc gia
+		var road_cnt := 0
+		for pid in range(1, sim.province_count + 1):
+			if road_cnt >= 160:
+				break
+			var lt_r := sim.prov_loc[pid]
+			if lt_r > 2 and lt_r != 6 and lt_r != 9:
+				continue
+			var pos_r := _prov_world_pos(pid)
+			if not vis.has_point(pos_r):
+				continue
+			var own_r := sim.prov_owner[pid]
+			var nbs_r: PackedInt32Array = sim.prov_neighbors[pid]
+			for nb in nbs_r:
+				if nb > pid and sim.prov_owner[nb] == own_r and (sim.prov_loc[nb] <= 2 or sim.prov_loc[nb] in [6, 9] or sim.prov_market[nb] > 0):
+					var nb_pos := _prov_world_pos(nb)
+					draw_dashed_line(pos_r, nb_pos, Color(0.28, 0.20, 0.12, 0.42), 1.4 * inv_z, 5.0 * inv_z)
+					road_cnt += 1
+					if road_cnt >= 160:
+						break
+
+		# v2.8: Luồng mũi tên Thương Mại động khi bật Map Mode TRADE
+		if map_mode == "TRADE":
+			var t_phase := fmod(Time.get_ticks_msec() * 0.0012, 1.0)
+			var flow_cnt := 0
+			for ki in range(mini(sim.kingdom_count, 120)):
+				if flow_cnt >= 90 or sim.k_prov_count[ki] <= 0:
+					break
+				var cap_a := int(sim.kingdoms[ki]["capital_idx"])
+				var pa := _prov_world_pos(cap_a)
+				if not vis.has_point(pa):
+					continue
+				for nbk in sim.k_adj_kingdoms[ki]:
+					var nk := int(nbk)
+					if nk <= ki or sim.k_prov_count[nk] <= 0:
+						continue
+					var pb := _prov_world_pos(int(sim.kingdoms[nk]["capital_idx"]))
+					var at_w := sim.is_at_war(ki, nk)
+					var fc := Color(0.92, 0.28, 0.25, 0.72) if at_w else Color(0.96, 0.78, 0.30, 0.76)
+					draw_dashed_line(pa, pb, fc, 2.2 * inv_z, 9.0 * inv_z)
+					if not at_w:
+						var dot_p := pa.lerp(pb, t_phase)
+						draw_circle(dot_p, 4.2 * inv_z, Color("#fff2a8"))
+					flow_cnt += 1
+					if flow_cnt >= 90:
+						break
+
 		var pfont: Font = _serif_font if _serif_font else tfont
 		var drawn_p := 0
 		var max_p := 450
@@ -799,6 +846,14 @@ func _draw() -> void:
 
 			var path: PackedInt32Array = a["path"]
 			var is_ret := bool(a.get("retreating", false))
+			var is_guard := bool(a.get("is_guard", false))
+			var s_days := int(a.get("supply_days", 30))
+			var s_src := int(a.get("supply_source_pid", -1))
+			# v2.7: Vẽ Tuyến Tiếp Tế Lương Thảo chấm vàng mảnh khi chọn đạo quân (RTK14 Style!)
+			if is_sel and s_src > 0 and s_src != int(a["pid"]):
+				var src_p := _prov_world_pos(s_src)
+				draw_dashed_line(src_p, apos, Color(0.96, 0.82, 0.34, 0.85), 2.2 * inv_z, 7.0 * inv_z)
+				draw_circle(src_p, 4.5 * inv_z, Color("#f2d06b"))
 			if not path.is_empty():
 				var prev := apos
 				var line_col := Color(0.95, 0.95, 0.98, 0.82) if is_ret else (Color("#ffe066") if is_mine else Color(0.9, 0.35, 0.3, 0.75))
@@ -835,6 +890,16 @@ func _draw() -> void:
 			var mor_ratio := clampf(float(a["morale"]) / 100.0, 0.0, 1.0)
 			var mor_col := Color("#4ee07a") if mor_ratio > 0.55 else (Color("#f0c446") if mor_ratio > 0.25 else Color("#e64545"))
 			draw_rect(Rect2(bp.x, bp.y + bh - 2.5 * inv_z, bw * mor_ratio, 2.5 * inv_z), mor_col, true)
+			# v2.7: Huy hiệu Cận Vệ Hoàng Gia (vàng) & Cảnh báo Thiếu Lương (đỏ)
+			if is_guard:
+				draw_rect(Rect2(bp.x - 1.5 * inv_z, bp.y - 1.5 * inv_z, bw + 3.0 * inv_z, bh + 3.0 * inv_z), Color("#ffd700"), false, 1.8 * inv_z)
+			if (is_mine or is_sel) and s_days <= 8:
+				var sw := 72.0 * inv_z
+				var sh := 14.0 * inv_z
+				var sp_r := Rect2(bp.x + (bw - sw) * 0.5, bp.y - sh - 3.0 * inv_z, sw, sh)
+				draw_rect(sp_r, Color(0.55, 0.10, 0.10, 0.92), true)
+				draw_rect(sp_r, Color("#f87171"), false, 1.0 * inv_z)
+				draw_string(bfont, sp_r.position + Vector2(4.0 * inv_z, 10.5 * inv_z), "THIẾU LƯƠNG %dd" % s_days, HORIZONTAL_ALIGNMENT_LEFT, -1, int(clampf(round(9.5 * inv_z), 7, 26)), Color("#ffdede"))
 
 	# Điểm 4: Thanh Vây thành trực quan (% tiến độ + biểu tượng thành lũy ngay trên bản đồ!)
 	var fort_ic: Texture2D = _icons.get("loc_fortress", null)

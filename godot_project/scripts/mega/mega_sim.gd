@@ -19,7 +19,7 @@ signal peace_offer_received(offer: Dictionary)
 signal war_banner_triggered(title: String, subtitle: String, tone: String)
 
 const STATIC_PATH := "res://data/mega_world/mega_world_static.json"
-const SAVE_SCHEMA_VERSION := 12
+const SAVE_SCHEMA_VERSION := 13
 const SEASON_ORDER := ["SPRING", "SUMMER", "AUTUMN", "WINTER"]
 const SEASON_LABELS := {"SPRING": "Mùa Xuân", "SUMMER": "Mùa Hạ", "AUTUMN": "Mùa Thu", "WINTER": "Mùa Đông"}
 const MONTH_NAMES := ["", "Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4", "Tháng 5", "Tháng 6", "Tháng 7", "Tháng 8", "Tháng 9", "Tháng 10", "Tháng 11", "Tháng 12"]
@@ -35,6 +35,35 @@ const UNIT_COSTS := {
 	"arc":   {"gold": 60, "iron": 10, "mp": 100, "atk": 14.0, "def": 6.0,  "label": "Cung Thủ"},
 	"siege": {"gold": 95, "iron": 24, "mp": 80,  "atk": 18.0, "def": 5.0,  "label": "Công Thành"},
 }
+
+# v2.7: 4 CHIẾN THUẬT ĐỘI HÌNH KHẮC CHẾ KÉO-BÚA-BAO (IMPERATOR: ROME STYLE)
+const TACTIC_DEFS := {
+	"phalanx":        {"label": "Phương Trận Thuẫn Giáo", "short": "Thuẫn Giáo", "beats": "cavalry_charge", "loses": "envelopment",    "desc": "+20% khắc chế Đột Kích Kỵ Binh · -15% trước Bao Vây Cánh"},
+	"cavalry_charge": {"label": "Đột Kích Kỵ Binh",       "short": "Đột Kích",   "beats": "ambush",         "loses": "phalanx",        "desc": "+20% khắc chế Mai Phục Hỏa Tiễn · -15% trước Thuẫn Giáo"},
+	"envelopment":    {"label": "Bao Vây Hai Cánh",       "short": "Bao Vây",    "beats": "phalanx",        "loses": "ambush",         "desc": "+20% khắc chế Thuẫn Giáo · -15% trước Mai Phục Hỏa Tiễn"},
+	"ambush":         {"label": "Mai Phục & Hỏa Tiễn",    "short": "Mai Phục",   "beats": "envelopment",    "loses": "cavalry_charge", "desc": "+20% khắc chế Bao Vây Cánh · -15% trước Đột Kích Kỵ Binh"},
+}
+
+# v2.7: 4 ĐẶC TÍNH QUÂN ĐOÀN CẬN VỆ HOÀNG GIA (EU4 FLAGSHIP STYLE — CHỌN 3/4)
+const GUARD_TRAIT_DEFS := {
+	"ironclad":     {"label": "Thiết Giáp Bất Bại",  "desc": "+18% Sức phòng thủ trong mọi chiến trận"},
+	"forced_march": {"label": "Hành Quân Thần Tốc",  "desc": "+25% Tốc độ hành quân trên bản đồ"},
+	"siege_master": {"label": "Phá Thành Siêu Tốc",  "desc": "+30% Tốc độ vây hãm thành trì địch"},
+	"unbreakable":  {"label": "Hào Khí Bất Khuất",   "desc": "-35% Tụt sĩ khí khi giao chiến & thiếu lương"},
+}
+
+# v2.8: 9 LOẠI THẶNG DƯ TÀI NGUYÊN THỦ ĐÔ (IMPERATOR: ROME CAPITAL SURPLUS)
+const SURPLUS_DEFS := [
+	{"idx": 0, "name": "Lương Thực", "bonus": "+10% Sản lượng Lương thực toàn quốc"},
+	{"idx": 1, "name": "Gỗ Quý",     "bonus": "-15% Chi phí xây dựng công trình"},
+	{"idx": 2, "name": "Sắt Thép",   "bonus": "+10% Sức mạnh Bộ binh trong trận"},
+	{"idx": 3, "name": "Đá Tảng",    "bonus": "+15% Phòng thủ Pháo đài & Thành trì"},
+	{"idx": 4, "name": "Muối Biển",  "bonus": "+10% Tốc độ hồi phục Sĩ khí quân đội"},
+	{"idx": 5, "name": "Vải Lụa",    "bonus": "+8% Doanh thu Thương mại toàn quốc"},
+	{"idx": 6, "name": "Gia Súc",    "bonus": "+12% Sức mạnh Kỵ binh trong trận"},
+	{"idx": 7, "name": "Vàng Bạc",   "bonus": "+10% Hiệu suất Thuế toàn quốc"},
+	{"idx": 8, "name": "Xa Xỉ Phẩm", "bonus": "+6% Thuế & +5 Hài lòng dân chúng"},
+]
 
 # 4 NHÁNH DI SẢN VĂN MINH (Civilization Legacies — Chuẩn AoH3, có tác động mô phỏng thật!)
 const LEGACY_DEFS := [
@@ -103,6 +132,9 @@ var prov_fort: PackedByteArray
 var prov_farm: PackedByteArray
 var prov_market: PackedByteArray
 var prov_flags: PackedByteArray # 0=Normal, 1=Revolt, 2=Occupied, 3=Battle
+var prov_garrison: PackedInt32Array # v2.7: Quân đồn trú thành (RTK14 Style)
+var k_guard_army_id: Dictionary = {} # v2.7: kid -> army_id của Quân đoàn Cận Vệ Hoàng Gia
+var k_surplus_counts: PackedInt32Array # v2.8: O(1) cache [kid * 9 + res_idx] số tỉnh sản xuất từng tài nguyên
 
 # Dynamic Kingdom SoA (300+ quốc gia)
 var k_gold: PackedInt32Array
@@ -210,6 +242,8 @@ func load_mega_world(seed_override: int = -1) -> bool:
 	prov_farm = PackedByteArray(); prov_farm.resize(n)
 	prov_market = PackedByteArray(); prov_market.resize(n)
 	prov_flags = PackedByteArray(); prov_flags.resize(n)
+	prov_garrison = PackedInt32Array(); prov_garrison.resize(n)
+	k_guard_army_id.clear()
 
 	var raw_own: Array = data["prov_owner"]
 	var raw_cx: Array = data["prov_cx"]
@@ -250,6 +284,7 @@ func load_mega_world(seed_override: int = -1) -> bool:
 		prov_fort[i] = 2 if prov_loc[i] == 0 else (1 if prov_loc[i] in [4, 5] else 0)
 		prov_farm[i] = 1 if prov_loc[i] == 8 else 0
 		prov_market[i] = 1 if prov_loc[i] in [0, 1, 9] else 0
+		prov_garrison[i] = get_max_garrison(i)
 		if own >= 0 and own < kingdom_count:
 			k_prov_count[own] += 1
 
@@ -546,10 +581,161 @@ func _spawn_army(kid: int, pid: int, inf: int, cav: int, arc: int, siege: int, g
 		"general_name": gname,
 		"general_atk": gatk,
 		"general_def": gdef,
+		"supply_days": 30,
+		"supply_ok": true,
+		"supply_source_pid": pid,
+		"tactic": "phalanx",
+		"is_guard": false,
+		"guard_name": "",
+		"guard_traits": [],
 	}
 	_next_army_id += 1
 	armies.append(a)
 	return a
+
+func get_max_garrison(pid: int) -> int:
+	if pid <= 0 or pid > province_count:
+		return 0
+	var base := 220 + int(prov_pop[pid] / 45)
+	var fort_b := int(prov_fort[pid]) * 380
+	var cap_b := 450 if prov_loc[pid] == 0 else (200 if prov_loc[pid] in [1, 4, 5] else 0)
+	return clampi(base + fort_b + cap_b, 200, 4500)
+
+func get_province_resource_idx(pid: int) -> int:
+	if pid <= 0 or pid > province_count:
+		return 0
+	var ter := prov_terrain[pid]
+	var loc := prov_loc[pid]
+	if loc == 7:
+		return 7 if (pid % 3 == 0) else 2 # Vàng / Sắt
+	if loc == 8:
+		return 0 # Lương thực
+	if loc == 6:
+		return 4 # Muối biển
+	if loc == 9:
+		return 8 if (pid % 2 == 0) else 5 # Xa xỉ / Vải lụa
+	match ter:
+		0: return 0 # Lương thực
+		1: return 1 # Gỗ quý
+		2: return 2 if (pid % 2 == 0) else 3 # Sắt / Đá
+		3: return 4 # Muối
+		5: return 3 # Đá
+		6: return 6 # Gia súc
+		8: return 8 if (pid % 2 == 0) else 7 # Xa xỉ / Vàng
+		_: return (pid % 9)
+
+func get_capital_surplus_counts(kid: int) -> PackedInt32Array:
+	var counts := PackedInt32Array()
+	counts.resize(9)
+	counts.fill(0)
+	if kid < 0 or kid >= kingdom_count:
+		return counts
+	var base := kid * 9
+	if base + 8 < k_surplus_counts.size():
+		for r in range(9):
+			counts[r] = k_surplus_counts[base + r]
+	return counts
+
+func has_capital_surplus(kid: int, res_idx: int) -> bool:
+	if kid < 0 or kid >= kingdom_count or res_idx < 0 or res_idx >= 9:
+		return false
+	var idx := kid * 9 + res_idx
+	return idx < k_surplus_counts.size() and k_surplus_counts[idx] >= 2
+
+# v2.7: ĐƯỜNG TIẾP TẾ LƯƠNG THẢO THẬT (RTK14 BFS SUPPLY LINES)
+func check_army_supply(a: Dictionary, max_hops: int = 14) -> Dictionary:
+	var own := int(a["owner"])
+	var start_pid := int(a["pid"])
+	if start_pid <= 0 or start_pid > province_count:
+		return {"ok": false, "source_pid": -1, "path": PackedInt32Array()}
+	# Đứng ngay tại tỉnh nhà tự do có kho lương / thủ đô / hải cảng -> đủ lương ngay lập tức
+	if prov_owner[start_pid] == own and prov_occupied_by[start_pid] < 0 and (prov_loc[start_pid] == 0 or prov_farm[start_pid] >= 1 or prov_coastal[start_pid] == 1):
+		return {"ok": true, "source_pid": start_pid, "path": PackedInt32Array([start_pid])}
+	var visited: Dictionary = {start_pid: true}
+	var parent: Dictionary = {}
+	var queue: Array[int] = [start_pid]
+	var depth: Dictionary = {start_pid: 0}
+	var head := 0
+	while head < queue.size():
+		var cur: int = queue[head]
+		head += 1
+		var d: int = int(depth[cur])
+		if d >= max_hops:
+			continue
+		var nbs: PackedInt32Array = prov_neighbors[cur]
+		for nb in nbs:
+			if visited.has(nb):
+				continue
+			# Chỉ đi qua tỉnh phe mình không bị chiếm HOẶC tỉnh địch mình đã chiếm đóng
+			var passable := (prov_owner[nb] == own and prov_occupied_by[nb] < 0) or (prov_occupied_by[nb] == own)
+			if not passable:
+				continue
+			visited[nb] = true
+			parent[nb] = cur
+			depth[nb] = d + 1
+			if prov_owner[nb] == own and prov_occupied_by[nb] < 0 and (prov_loc[nb] == 0 or prov_farm[nb] >= 1 or prov_coastal[nb] == 1):
+				var p_arr := PackedInt32Array()
+				var node := nb
+				while node != start_pid:
+					p_arr.append(node)
+					node = int(parent[node])
+				p_arr.append(start_pid)
+				return {"ok": true, "source_pid": nb, "path": p_arr}
+			queue.append(nb)
+	return {"ok": false, "source_pid": -1, "path": PackedInt32Array()}
+
+func set_army_tactic(aid: int, tactic_id: String) -> Dictionary:
+	if not TACTIC_DEFS.has(tactic_id):
+		return {"ok": false, "msg": "Chiến thuật không hợp lệ."}
+	var a := get_army_by_id(aid)
+	if a.is_empty():
+		return {"ok": false, "msg": "Không tìm thấy đạo quân."}
+	a["tactic"] = tactic_id
+	state_updated.emit()
+	return {"ok": true, "msg": "Đã đổi thế trận thành '%s'!" % TACTIC_DEFS[tactic_id]["label"]}
+
+static func get_tactic_multiplier(atk_tac: String, def_tac: String) -> float:
+	if not TACTIC_DEFS.has(atk_tac):
+		return 1.0
+	var td: Dictionary = TACTIC_DEFS[atk_tac]
+	if String(td["beats"]) == def_tac:
+		return 1.20
+	if String(td["loses"]) == def_tac:
+		return 0.85
+	return 1.0
+
+func form_royal_guard(aid: int, guard_name: String, traits: Array) -> Dictionary:
+	var a := get_army_by_id(aid)
+	if a.is_empty():
+		return {"ok": false, "msg": "Không tìm thấy đạo quân."}
+	var own := int(a["owner"])
+	if k_gold[own] < 220 or k_iron[own] < 60:
+		return {"ok": false, "msg": "Cần 220 Vàng & 60 Sắt để thành lập Quân đoàn Cận Vệ Hoàng Gia."}
+	# Gỡ danh hiệu Cận vệ cũ nếu có
+	var old_gid := int(k_guard_army_id.get(own, -1))
+	if old_gid > 0:
+		var old_a := get_army_by_id(old_gid)
+		if not old_a.is_empty():
+			old_a["is_guard"] = false
+			old_a["guard_traits"] = []
+	k_gold[own] -= 220
+	k_iron[own] -= 60
+	var clean_traits: Array = []
+	for t in traits:
+		var ts := String(t)
+		if GUARD_TRAIT_DEFS.has(ts) and not (ts in clean_traits) and clean_traits.size() < 3:
+			clean_traits.append(ts)
+	if clean_traits.is_empty():
+		clean_traits = ["ironclad", "forced_march", "unbreakable"]
+	a["is_guard"] = true
+	a["guard_name"] = guard_name.strip_edges() if guard_name.strip_edges() != "" else "Thiên Tử Cận Vệ Quân"
+	a["guard_traits"] = clean_traits
+	a["morale"] = 100.0
+	k_guard_army_id[own] = aid
+	_log("QUÂN ĐOÀN CẬN VỆ: Thành lập '%s' (%d đặc tính tinh nhuệ)!" % [a["guard_name"], clean_traits.size()])
+	push_war_feed("Thành lập Cận Vệ: %s" % a["guard_name"], int(a["pid"]), "WIN")
+	state_updated.emit()
+	return {"ok": true, "msg": "Đã phong '%s' làm Quân đoàn Cận Vệ Hoàng Gia!" % a["guard_name"]}
 
 static func get_army_total(a: Dictionary) -> int:
 	return int(a["inf"]) + int(a["cav"]) + int(a["arc"]) + int(a["siege"])
@@ -578,6 +764,7 @@ func _sync_kingdom_soldiers() -> void:
 func rebuild_border_cache() -> void:
 	k_border_provs.clear(); k_border_provs.resize(kingdom_count)
 	k_adj_kingdoms.clear(); k_adj_kingdoms.resize(kingdom_count)
+	k_surplus_counts = PackedInt32Array(); k_surplus_counts.resize(kingdom_count * 9); k_surplus_counts.fill(0)
 	var adj_sets: Array = []
 	adj_sets.resize(kingdom_count)
 	for k in range(kingdom_count):
@@ -588,6 +775,8 @@ func rebuild_border_cache() -> void:
 		var own := prov_owner[pid]
 		if own < 0 or own >= kingdom_count:
 			continue
+		if prov_occupied_by[pid] < 0:
+			k_surplus_counts[own * 9 + get_province_resource_idx(pid)] += 1
 		var is_border := false
 		for nb in prov_neighbors[pid]:
 			var nb_own := prov_owner[nb]
@@ -766,6 +955,27 @@ func _process_armies_daily() -> bool:
 		var cur_pid := int(a["pid"])
 		var is_ret := bool(a.get("retreating", false))
 		var path: PackedInt32Array = a["path"]
+		var g_traits: Array = a.get("guard_traits", [])
+
+		# v2.7: KIỂM TRA ĐƯỜNG TIẾP TẾ LƯƠNG THẢO (RTK14 SUPPLY LINES — 2 NGÀY/LẦN CHO SIÊU NHẸ!)
+		if ((day + aid) % 2 == 0) or not a.has("supply_days"):
+			var sup := check_army_supply(a, 14)
+			var s_ok := bool(sup["ok"])
+			a["supply_ok"] = s_ok
+			a["supply_source_pid"] = int(sup["source_pid"])
+			var s_days := int(a.get("supply_days", 30))
+			if s_ok:
+				a["supply_days"] = mini(30, s_days + 4)
+			else:
+				a["supply_days"] = maxi(0, s_days - 2)
+				if int(a["supply_days"]) == 0:
+					var mor_drop := 3.9 if ("unbreakable" in g_traits) else 6.0
+					a["morale"] = maxf(5.0, float(a["morale"]) - mor_drop)
+					a["inf"] = maxi(0, int(float(a["inf"]) * 0.98))
+					a["cav"] = maxi(0, int(float(a["cav"]) * 0.98))
+					a["arc"] = maxi(0, int(float(a["arc"]) * 0.98))
+					if own == player_kingdom_idx and day % 6 == 0:
+						push_war_feed("THIẾU LƯƠNG: %s đang hao quân tại %s!" % [String(a["general_name"]), get_province_name(cur_pid)], cur_pid, "LOSS")
 
 		# Auto-Army AI (chạy 5 ngày/lần — không can thiệp khi đang tháo chạy cờ trắng!)
 		if not is_ret and path.is_empty() and (bool(a["auto_ai"]) or own != player_kingdom_idx) and ((day + aid) % 5 == 0):
@@ -783,6 +993,8 @@ func _process_armies_daily() -> bool:
 				speed = 0.30
 			if season_idx == 3:
 				speed *= 0.72 # Mùa đông hành quân chậm
+			if "forced_march" in g_traits:
+				speed *= 1.25 # Cận Vệ Hành Quân Thần Tốc
 			if is_ret:
 				speed *= 1.55 # Tháo chạy cờ trắng tốc độ cao về hậu phương
 			a["move_prog"] = float(a["move_prog"]) + speed
@@ -822,12 +1034,19 @@ func _process_armies_daily() -> bool:
 						war_banner_triggered.emit("GIẢI PHÓNG %s" % get_province_name(cur_pid).to_upper(), "Quân đoàn %s đã giành lại lãnh thổ!" % String(a["general_name"]), "WIN")
 					lut_changed = true
 			elif p_own != own and is_at_war(own, p_own) and occ != own:
-				var fort_div := 1.0 + float(prov_fort[cur_pid]) * 0.95
+				var garr_div := 1.0 + float(prov_garrison[cur_pid]) / 1800.0
+				var fort_div := (1.0 + float(prov_fort[cur_pid]) * 0.95) * garr_div
 				var siege_bonus := (1.0 + float(a["siege"]) / 160.0) * (1.18 if has_legacy(own, "mil_2") else 1.0)
-				prov_siege_pct[cur_pid] = minf(100.0, prov_siege_pct[cur_pid] + (14.0 * siege_bonus) / fort_div)
+				if "siege_master" in g_traits:
+					siege_bonus *= 1.30
+				if court_pol_sys and own == player_kingdom_idx and court_pol_sys.has_policy("pol_siege"):
+					siege_bonus *= 1.20
+				prov_garrison[cur_pid] = maxi(0, prov_garrison[cur_pid] - maxi(12, int(25.0 * siege_bonus)))
+				prov_siege_pct[cur_pid] = minf(100.0, prov_siege_pct[cur_pid] + (16.0 * siege_bonus) / fort_div)
 				if prov_siege_pct[cur_pid] >= 100.0:
 					prov_occupied_by[cur_pid] = own
 					prov_siege_pct[cur_pid] = 0.0
+					prov_garrison[cur_pid] = maxi(80, int(get_max_garrison(cur_pid) * 0.25))
 					prov_flags[cur_pid] = 2 # Occupied Stripes!
 					_add_war_battle_score(own, p_own, 12.0 if prov_loc[cur_pid] == 0 else 4.0)
 					if own == player_kingdom_idx:
@@ -840,9 +1059,10 @@ func _process_armies_daily() -> bool:
 						war_banner_triggered.emit("THẤT THỦ %s" % get_province_name(cur_pid).to_upper(), "Quân %s đã chiếm đóng lãnh thổ của ngài!" % kingdoms[own]["name"], "LOSS")
 					lut_changed = true
 			else:
-				# Nghỉ ngơi trên đất nhà -> hồi phục sĩ khí
+				# Nghỉ ngơi trên đất nhà -> hồi phục sĩ khí (Thặng dư Muối +10% hồi sĩ khí!)
 				if p_own == own and occ < 0:
-					a["morale"] = minf(100.0, float(a["morale"]) + 1.5)
+					var mor_rec := 1.65 if has_capital_surplus(own, 4) else 1.5
+					a["morale"] = minf(100.0, float(a["morale"]) + mor_rec)
 	return lut_changed
 
 func _assign_auto_army_target(a: Dictionary) -> void:
@@ -948,14 +1168,32 @@ func _process_battles_daily() -> bool:
 		if season_idx == 3:
 			atk_mult *= 0.85
 
+		# v2.7: Khắc chế 4 Chiến Thuật Đội Hình (Imperator: Rome) + Đặc tính Quân Đoàn Cận Vệ + Thặng dư Thủ Đô
+		var atk_tac := String(atk.get("tactic", "phalanx"))
+		var def_tac := String(def.get("tactic", "phalanx"))
+		atk_mult *= get_tactic_multiplier(atk_tac, def_tac)
+		def_mult *= get_tactic_multiplier(def_tac, atk_tac)
+		var atk_gt: Array = atk.get("guard_traits", [])
+		var def_gt: Array = def.get("guard_traits", [])
+		if "ironclad" in def_gt:
+			def_mult *= 1.18
+		if has_capital_surplus(int(def["owner"]), 3) and prov_fort[pid] > 0:
+			def_mult *= 1.15
+		var atk_inf_m := 1.10 if has_capital_surplus(int(atk["owner"]), 2) else 1.0
+		var atk_cav_m := 1.12 if has_capital_surplus(int(atk["owner"]), 6) else 1.0
+		var def_inf_m := 1.10 if has_capital_surplus(int(def["owner"]), 2) else 1.0
+		var def_cav_m := 1.12 if has_capital_surplus(int(def["owner"]), 6) else 1.0
+
 		# 2-Line Frontline/Backline Combat Power
-		var atk_dmg := (float(atk["inf"]) * 0.032 + float(atk["cav"]) * 0.048 + float(atk["arc"]) * 0.042 + float(atk["siege"]) * 0.035) * atk_mult * (0.5 + float(atk["morale"]) / 200.0)
-		var def_dmg := (float(def["inf"]) * 0.034 + float(def["cav"]) * 0.044 + float(def["arc"]) * 0.045 + float(def["siege"]) * 0.030) * def_mult * (0.5 + float(def["morale"]) / 200.0)
+		var atk_dmg := (float(atk["inf"]) * 0.032 * atk_inf_m + float(atk["cav"]) * 0.048 * atk_cav_m + float(atk["arc"]) * 0.042 + float(atk["siege"]) * 0.035) * atk_mult * (0.5 + float(atk["morale"]) / 200.0)
+		var def_dmg := (float(def["inf"]) * 0.034 * def_inf_m + float(def["cav"]) * 0.044 * def_cav_m + float(def["arc"]) * 0.045 + float(def["siege"]) * 0.030) * def_mult * (0.5 + float(def["morale"]) / 200.0)
 
 		_apply_2line_casualties(def, int(maxf(8.0, atk_dmg)))
 		_apply_2line_casualties(atk, int(maxf(8.0, def_dmg)))
-		def["morale"] = maxf(0.0, float(def["morale"]) - clampf(atk_dmg / maxf(10.0, float(get_army_total(def)) * 0.04), 3.0, 22.0))
-		atk["morale"] = maxf(0.0, float(atk["morale"]) - clampf(def_dmg / maxf(10.0, float(get_army_total(atk)) * 0.04), 3.0, 22.0))
+		var def_mor_mul := 0.65 if ("unbreakable" in def_gt) else 1.0
+		var atk_mor_mul := 0.65 if ("unbreakable" in atk_gt) else 1.0
+		def["morale"] = maxf(0.0, float(def["morale"]) - clampf(atk_dmg / maxf(10.0, float(get_army_total(def)) * 0.04), 3.0, 22.0) * def_mor_mul)
+		atk["morale"] = maxf(0.0, float(atk["morale"]) - clampf(def_dmg / maxf(10.0, float(get_army_total(atk)) * 0.04), 3.0, 22.0) * atk_mor_mul)
 
 		var atk_tot := get_army_total(atk)
 		var def_tot := get_army_total(def)
@@ -1069,6 +1307,12 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 	if has_legacy(kid, "eco_2"): food_net *= 1.15
 	if has_legacy(kid, "eco_3"): iron_net *= 1.20
 	if has_legacy(kid, "dip_2") and vassal_g > 0.0: vassal_g *= 1.25
+	# v2.8: Thưởng Thặng Dư Tài Nguyên Thủ Đô (Capital Surplus)
+	var surp := get_capital_surplus_counts(kid)
+	if surp[0] >= 2: food_net *= 1.10 # Lương thực
+	if surp[5] >= 2: trade_g *= 1.08  # Vải lụa
+	if surp[7] >= 2: tax_leg_mul *= 1.10 # Vàng bạc
+	if surp[8] >= 2: tax_leg_mul *= 1.06 # Xa xỉ phẩm
 	var gross_g := tax_g * tax_leg_mul * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0) + trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0) + maxf(0.0, vassal_g)
 	var marshal_disc := (1.0 - (float(pol_sys.get_council_skill(1)) * 0.03 if (pol_sys and kid == player_kingdom_idx) else 0.0)) * upk_leg_mul
 	var army_upkeep := float(k_soldiers[kid]) * 0.045 * marshal_disc + pol_upk
@@ -1079,10 +1323,11 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 	var net_f := food_net - float(k_soldiers[kid]) * 0.028
 
 	return {
-		"tax_gold": int(round(tax_g * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0))),
+		"tax_gold": int(round(tax_g * tax_leg_mul * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0))),
 		"trade_gold": int(round(trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0))),
 		"vassal_gold": int(round(vassal_g)),
 		"army_upkeep": int(round(army_upkeep)),
+		"policy_upkeep": int(round(pol_upk)),
 		"debt_interest": int(round(debt_interest)),
 		"goods_cost": int(round(goods_cost)),
 		"research_cost": int(round(research_cost)),
@@ -1094,6 +1339,52 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 		"net_diplo": 1.5,
 		"is_famine": k_food[kid] <= 0 and net_f < 0.0,
 	}
+
+# v2.6: TOOLTIP GIẢI TRÌNH CHỈ SỐ CHI TIẾT KIỂU CRUSADER KINGS III
+func get_budget_breakdown_tooltip(kid: int) -> String:
+	var bd := forecast_monthly_budget(kid)
+	var lines: PackedStringArray = [
+		"GIẢI TRÌNH NGÂN SÁCH HÀNG THÁNG (%s)" % kingdoms[kid]["title"],
+		"──────────────────────────",
+		"+ Thuế các tỉnh: +%d Vàng" % int(bd["tax_gold"]),
+		"+ Thương mại & Thương ước: +%d Vàng" % int(bd["trade_gold"]),
+	]
+	if int(bd["vassal_gold"]) != 0:
+		lines.append("%s Triều cống Chư hầu: %+d Vàng" % ["+" if int(bd["vassal_gold"]) > 0 else "-", int(bd["vassal_gold"])])
+	lines.append("- Duy trì Quân đội & Chính sách: -%d Vàng (Chính sách: %d)" % [int(bd["army_upkeep"]), int(bd.get("policy_upkeep", 0))])
+	if int(bd["debt_interest"]) > 0:
+		lines.append("- Lãi vay Ngân khố: -%d Vàng" % int(bd["debt_interest"]))
+	if int(bd["goods_cost"]) > 0 or int(bd["research_cost"]) > 0:
+		lines.append("- Hàng hóa & Nghiên cứu: -%d Vàng" % (int(bd["goods_cost"]) + int(bd["research_cost"])))
+	if pol_sys:
+		lines.append("• Tham nhũng hiện tại: %.1f%% (Hiệu suất thuế %.0f%%)" % [pol_sys.k_corruption[kid], pol_sys.get_tax_efficiency_mult(kid) * 100.0])
+	lines.append("──────────────────────────")
+	lines.append("CÂN ĐỐI RÒNG: %+d Vàng/th · %+d Lương/th · %+d Sắt/th" % [int(bd["net_gold"]), int(bd["net_food"]), int(bd["net_iron"])])
+	return "\n".join(lines)
+
+func get_province_tax_breakdown(pid: int) -> String:
+	if pid <= 0 or pid > province_count:
+		return ""
+	var kid := prov_owner[pid]
+	var pop := float(prov_pop[pid])
+	var tax_rates := [0.09, 0.15, 0.23, 0.31]
+	var tax_r: float = tax_rates[k_tax_level[kid]] if kid >= 0 else 0.15
+	var prs_mul := 0.65 + (prov_prosperity[pid] / 100.0) * 0.70
+	var tech_mul := 1.0 + float(k_tech_level[kid] - 1) * 0.08 if kid >= 0 else 1.0
+	var base_tax := (pop / 420.0) * tax_r
+	var final_tax := base_tax * prs_mul * tech_mul
+	var trade_v := float(prov_market[pid]) * 9.5 * prs_mul + (4.0 if prov_loc[pid] in [0, 6, 9] else 0.0)
+	var lines: PackedStringArray = [
+		"GIẢI TRÌNH KINH TẾ TỈNH %s" % get_province_name(pid).to_upper(),
+		"• Thuế gốc (Dân %d × Thuế %.0f%%): +%.1f Vàng" % [prov_pop[pid], tax_r * 100.0, base_tax],
+		"• Hệ số Thịnh vượng (%.0f%%): ×%.2f" % [prov_prosperity[pid], prs_mul],
+		"• Hệ số Công nghệ (Cấp %d): ×%.2f" % [k_tech_level[kid] if kid >= 0 else 1, tech_mul],
+		"• Thương điếm (Cấp %d): +%.1f Vàng" % [prov_market[pid], trade_v],
+		"• Tài nguyên đặc sản: %s" % SURPLUS_DEFS[get_province_resource_idx(pid)]["name"],
+		"• Quân Đồn Trú: %d / %d lính" % [prov_garrison[pid], get_max_garrison(pid)],
+		"→ Tổng đóng góp ước tính: +%.1f Vàng/tháng" % (final_tax + trade_v),
+	]
+	return "\n".join(lines)
 
 func set_budget_sliders(kid: int, goods_ratio: float, research_ratio: float) -> void:
 	k_budget_goods[kid] = clampf(goods_ratio, 0.0, 0.30)
@@ -1114,26 +1405,28 @@ func build_in_province(pid: int, kind: String, kid: int = -1) -> String:
 	var k := player_kingdom_idx if kid < 0 else kid
 	if pid <= 0 or pid > province_count or prov_owner[pid] != k or prov_occupied_by[pid] >= 0:
 		return "Chỉ xây tại tỉnh tự do thuộc lãnh thổ của bạn."
-	if k_gold[k] < 90:
-		return "Thiếu Vàng (cần 90 Vàng)."
+	var bcost := 76 if has_capital_surplus(k, 1) else 90
+	if k_gold[k] < bcost:
+		return "Thiếu Vàng (cần %d Vàng)." % bcost
 	if kind == "farm" and prov_farm[pid] >= 5:
 		return "Nông trang đã đạt cấp tối đa (Cấp 5)."
 	if kind == "market" and prov_market[pid] >= 5:
 		return "Thương điếm đã đạt cấp tối đa (Cấp 5)."
 	if kind == "fort" and prov_fort[pid] >= 5:
 		return "Pháo đài đã đạt cấp tối đa (Cấp 5)."
-	k_gold[k] -= 90
+	k_gold[k] -= bcost
 	if kind == "farm":
 		prov_farm[pid] += 1
 	elif kind == "market":
 		prov_market[pid] += 1
 	elif kind == "fort":
 		prov_fort[pid] += 1
+		prov_garrison[pid] = mini(get_max_garrison(pid), prov_garrison[pid] + 220)
 	if k == player_kingdom_idx:
 		_advance_mission("m_econ", 1)
-		_log("%s nâng cấp %s tại Tỉnh #%d." % [kingdoms[k]["name"], kind.to_upper(), pid])
+		_log("%s nâng cấp %s tại %s (-%d Vàng)." % [kingdoms[k]["name"], kind.to_upper(), get_province_name(pid), bcost])
 	state_updated.emit()
-	return "Đã nâng %s tại Tỉnh #%d!" % [kind.to_upper(), pid]
+	return "Đã nâng %s tại %s (-%d Vàng)!" % [kind.to_upper(), get_province_name(pid), bcost]
 
 # Gợi ý Top 5 tỉnh tốt nhất cho Macro Builder 1-Click
 func get_best_build_provinces(kid: int, kind: String, limit: int = 5) -> Array:
@@ -1748,6 +2041,8 @@ func save_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 		"k_legacies": k_legacies,
 		"mission_tree": mission_tree,
 		"prov_names": prov_names,
+		"prov_garrison": prov_garrison,
+		"k_guard_army_id": k_guard_army_id,
 	}
 	f.store_var(payload)
 	f.close()
@@ -1874,6 +2169,14 @@ func load_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 	if payload.has("mission_tree") and not (payload["mission_tree"] as Array).is_empty():
 		mission_tree = payload["mission_tree"]
 		_sync_active_missions()
+	if ver >= 13 and payload.has("prov_garrison"):
+		prov_garrison = payload["prov_garrison"]
+		k_guard_army_id = payload.get("k_guard_army_id", {})
+	else:
+		prov_garrison.resize(province_count + 1)
+		for i in range(1, province_count + 1):
+			prov_garrison[i] = get_max_garrison(i)
+		k_guard_army_id = {}
 
 	rebuild_border_cache()
 	lut_dirty.emit()

@@ -1395,13 +1395,7 @@ func _refresh_hud() -> void:
 	top_coa_btn.icon = HeraldryGenerator.get_coat_of_arms(pk, Color(k["color"]))
 
 	var bud := sim.forecast_monthly_budget(pk)
-	var g_inc := int(bud["tax_gold"]) + int(bud["trade_gold"]) + maxi(0, int(bud["vassal_gold"]))
-	var g_exp := int(bud["army_upkeep"]) + int(bud["goods_cost"]) + int(bud["research_cost"]) + maxi(0, -int(bud["vassal_gold"]))
-	_set_res_cell("gold", _fmt_num(sim.k_gold[pk]), int(bud["net_gold"]),
-		"NGÂN KHỐ VÀNG\nHiện có: %s Vàng\nThu nhập/tháng: +%s (Thuế +%d · Thương mại +%d · Triều cống %+d)\nChi tiêu/tháng: -%s (Quân phí -%d · Hàng hóa -%d · Nghiên cứu -%d)" % [
-			_fmt_num(sim.k_gold[pk]), _fmt_num(g_inc), int(bud["tax_gold"]), int(bud["trade_gold"]), int(bud["vassal_gold"]),
-			_fmt_num(g_exp), int(bud["army_upkeep"]), int(bud["goods_cost"]), int(bud["research_cost"])
-		])
+	_set_res_cell("gold", _fmt_num(sim.k_gold[pk]), int(bud["net_gold"]), sim.get_budget_breakdown_tooltip(pk))
 	_set_res_cell("food", _fmt_num(sim.k_food[pk]), int(bud["net_food"]),
 		"KHO LƯƠNG THỰC\nHiện có: %s\nThay đổi/tháng: %+d (Sản lượng nông nghiệp trừ tiêu thụ dân & quân)" % [_fmt_num(sim.k_food[pk]), int(bud["net_food"])])
 	_set_res_cell("mp", _fmt_num(sim.k_manpower[pk]), int(bud["net_manpower"]),
@@ -1575,17 +1569,21 @@ func _refresh_hud() -> void:
 				var g_lbl := Label.new()
 				g_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				g_lbl.clip_text = true
-				g_lbl.text = String(a["general_name"])
-				_title(g_lbl, 13, UI_TEXT_GOLD)
+				var is_gd := bool(a.get("is_guard", false))
+				g_lbl.text = ("★ " + String(a.get("guard_name", a["general_name"]))) if is_gd else String(a["general_name"])
+				_title(g_lbl, 13, Color("#ffd700") if is_gd else UI_TEXT_GOLD)
 				ivb.add_child(g_lbl)
 
 				var sub_lbl := Label.new()
 				sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				sub_lbl.clip_text = true
+				var s_days := int(a.get("supply_days", 30))
+				var tac_short := String(MegaSim.TACTIC_DEFS.get(String(a.get("tactic", "phalanx")), {}).get("short", "Thuẫn"))
+				var sup_s := " · ⚠ %dd" % s_days if s_days <= 8 else " · %s" % tac_short
 				var tag_s := " · 🏳 RÚT LUI" if is_ret else (" · AUTO" if bool(a["auto_ai"]) else "")
-				sub_lbl.text = "%s lính · %s%s" % [tot_s, g_rank, tag_s]
+				sub_lbl.text = "%s lính · %s%s%s" % [tot_s, g_rank, sup_s, tag_s]
 				sub_lbl.add_theme_font_size_override("font_size", 11)
-				sub_lbl.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+				sub_lbl.add_theme_color_override("font_color", UI_TEXT_NEG if s_days <= 8 else UI_TEXT_PRIMARY)
 				ivb.add_child(sub_lbl)
 
 				var mor_bg := ColorRect.new()
@@ -1673,6 +1671,36 @@ func _refresh_hud() -> void:
 				gic.texture = _ic("res_gold")
 				gic.custom_minimum_size = Vector2(16, 16)
 				gic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				# v2.6: Sổ Tay Biến Cố Quốc Gia (Victoria 3 Journal Entries) ngay dưới Mục tiêu
+				if sim.court_pol_sys:
+					var j_sep := HSeparator.new()
+					mission_outliner_box.add_child(j_sep)
+					var jh := Label.new()
+					jh.text = "SỔ TAY BIẾN CỐ (JOURNAL)"
+					_title(jh, 12, Color("#78a8d9"))
+					mission_outliner_box.add_child(jh)
+					var shown_j := 0
+					for je in sim.court_pol_sys.journal_entries:
+						if bool(je["completed"]):
+							continue
+						if not bool(je["active"]) and String(je["id"]) == "j_wonder":
+							var wb := Button.new()
+							wb.text = "Khởi công Kỳ Quan Hoàng Gia (250V)"
+							wb.add_theme_font_size_override("font_size", 11)
+							_sbtn(wb, Color("#2c2414"), Color("#47391e"), Color("#d4ad54"), UI_TEXT_GOLD, 2)
+							wb.pressed.connect(func(): _toast(String(sim.court_pol_sys.start_royal_wonder(sim)["msg"])))
+							mission_outliner_box.add_child(wb)
+							continue
+						if not bool(je["active"]) or shown_j >= 2:
+							continue
+						shown_j += 1
+						var jl := Label.new()
+						jl.text = "• %s (%d/%d)" % [String(je["title"]), int(je["progress"]), int(je["target"])]
+						jl.tooltip_text = "%s\nThưởng: %s" % [String(je["desc"]), String(je["reward"])]
+						jl.mouse_filter = Control.MOUSE_FILTER_PASS
+						jl.add_theme_font_size_override("font_size", 11)
+						jl.add_theme_color_override("font_color", UI_TEXT_PRIMARY)
+						mission_outliner_box.add_child(jl)
 				gic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				rew_hb.add_child(gic)
 				var rew_l := Label.new()
@@ -2317,8 +2345,8 @@ func _render_province_card(pid: int) -> void:
 	var own := sim.prov_owner[pid]
 	var k: Dictionary = sim.kingdoms[own]
 	var is_mine := (own == sim.player_kingdom_idx)
-	card_title.text = "Tỉnh #%d · %s" % [pid, MegaSim.LOCATION_LABELS[sim.prov_loc[pid]]]
-	card_subtitle.text = "%s · %s · Dân số: %d" % [k["title"], MegaSim.TERRAIN_LABELS[sim.prov_terrain[pid]], sim.prov_pop[pid]]
+	card_title.text = "%s · %s" % [sim.get_province_name(pid), MegaSim.LOCATION_LABELS[sim.prov_loc[pid]]]
+	card_subtitle.text = "%s · %s · Dân số: %s" % [k["title"], MegaSim.TERRAIN_LABELS[sim.prov_terrain[pid]], _fmt_num(sim.prov_pop[pid])]
 
 	# Tranh minh họa địa hình 16:9
 	var bwrap := PanelContainer.new(); bwrap.add_theme_stylebox_override("panel", _box(Color("#0e0d12"), Color("#b59048"), 2, 7))
@@ -2327,18 +2355,23 @@ func _render_province_card(pid: int) -> void:
 	bimg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; bimg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bwrap.add_child(bimg); card_body.add_child(bwrap)
 
+	var res_name := String(MegaSim.SURPLUS_DEFS[sim.get_province_resource_idx(pid)]["name"])
 	var st_lbl := Label.new()
-	st_lbl.text = "Thịnh vượng: %.1f/100 · Bất ổn: %.1f%%\nNông trang: Cấp %d · Thương điếm: Cấp %d · Pháo đài: Cấp %d" % [
-		sim.prov_prosperity[pid], sim.prov_unrest[pid], sim.prov_farm[pid], sim.prov_market[pid], sim.prov_fort[pid]
+	st_lbl.text = "Thịnh vượng: %.1f/100 · Bất ổn: %.1f%% · Đồn trú: %d/%d lính\nĐặc sản: %s · Nông: C%d · Thương: C%d · Pháo đài: C%d" % [
+		sim.prov_prosperity[pid], sim.prov_unrest[pid], sim.prov_garrison[pid], sim.get_max_garrison(pid),
+		res_name, sim.prov_farm[pid], sim.prov_market[pid], sim.prov_fort[pid]
 	]
-	st_lbl.add_theme_font_size_override("font_size", 14)
+	st_lbl.tooltip_text = sim.get_province_tax_breakdown(pid)
+	st_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+	st_lbl.add_theme_font_size_override("font_size", 13)
 	card_body.add_child(st_lbl)
 
 	if is_mine:
+		var bc := 76 if sim.has_capital_surplus(sim.player_kingdom_idx, 1) else 90
 		for pair in [
-			["farm", "Nâng Nông Trang (90 Vàng · +16 Lương/th)", "loc_farm"],
-			["market", "Nâng Thương Điếm (90 Vàng · +10 Vàng/th)", "loc_trade"],
-			["fort", "Nâng Pháo Đài (90 Vàng · +20% Phòng thủ)", "loc_fortress"],
+			["farm", "Nâng Nông Trang (%d Vàng · +16 Lương/th)" % bc, "loc_farm"],
+			["market", "Nâng Thương Điếm (%d Vàng · +10 Vàng/th)" % bc, "loc_trade"],
+			["fort", "Nâng Pháo Đài (%d Vàng · +20%% Thủ & +Đồn trú)" % bc, "loc_fortress"],
 		]:
 			var b := Button.new(); b.text = pair[1]; b.icon = _ic(pair[2]); b.add_theme_font_size_override("font_size", 14)
 			_sbtn(b, Color("#1f4232"), Color("#2b5c46"), Color("#78c49a"), Color("#fff"), 7)
@@ -2483,6 +2516,26 @@ func _render_budget_card() -> void:
 		var glbl := Label.new(); glbl.text = g_lines.strip_edges()
 		glbl.add_theme_font_size_override("font_size", 13); card_body.add_child(glbl)
 
+	# v2.8: THẶNG DƯ TÀI NGUYÊN THỦ ĐÔ (IMPERATOR: ROME CAPITAL SURPLUS)
+	var sh := Label.new(); sh.text = "THẶNG DƯ TÀI NGUYÊN THỦ ĐÔ (≥ 2 tỉnh kích hoạt thưởng toàn quốc)"; _title(sh, 14, Color("#f2d06b")); card_body.add_child(sh)
+	var scounts := sim.get_capital_surplus_counts(pk)
+	var sgrid := GridContainer.new(); sgrid.columns = 3; sgrid.add_theme_constant_override("h_separation", 6); sgrid.add_theme_constant_override("v_separation", 4)
+	card_body.add_child(sgrid)
+	for sd in MegaSim.SURPLUS_DEFS:
+		var idx_s := int(sd["idx"])
+		var cnt_s := scounts[idx_s]
+		var on_s := (cnt_s >= 2)
+		var sp := PanelContainer.new()
+		sp.add_theme_stylebox_override("panel", _box(Color("#152b1f") if on_s else Color("#14131a"), UI_TEXT_POS if on_s else Color("#3b3745"), 1, 5))
+		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sp.tooltip_text = "%s (%d tỉnh)\n%s" % [String(sd["name"]), cnt_s, String(sd["bonus"])]
+		var sl := Label.new()
+		sl.text = "%s %s (%d)" % ["✓" if on_s else "○", String(sd["name"]), cnt_s]
+		sl.add_theme_font_size_override("font_size", 12)
+		sl.add_theme_color_override("font_color", UI_TEXT_POS if on_s else UI_TEXT_MUTED)
+		sp.add_child(sl)
+		sgrid.add_child(sp)
+
 	var tl := Label.new(); tl.text = "MỨC THUẾ SUẤT"; _title(tl, 16, Color("#f2d06b")); card_body.add_child(tl)
 	var tnames := ["Thuế Thấp (9% · -Bất ổn)", "Thuế Vừa (15% · Cân bằng)", "Thuế Cao (23% · +Bất ổn)", "Thuế Khắc Nghiệt (31%)"]
 	for ti in range(4):
@@ -2531,8 +2584,8 @@ func _render_build_card() -> void:
 func _render_recruit_card() -> void:
 	var pk := sim.player_kingdom_idx
 	var spawn_pid := _selected_pid if (_selected_pid > 0 and sim.prov_owner[_selected_pid] == pk) else int(sim.kingdoms[pk]["capital_idx"])
-	card_title.text = "Tuyển Trung Đoàn (4 Binh Chủng)"
-	card_subtitle.text = "Đóng quân tại Tỉnh #%d (Click tỉnh khác để đổi nơi tuyển)" % spawn_pid
+	card_title.text = "Tuyển Quân & Chiến Thuật"
+	card_subtitle.text = "Tại %s (Click tỉnh khác để đổi)" % sim.get_province_name(spawn_pid)
 
 	for ukey in ["inf", "cav", "arc", "siege"]:
 		var u: Dictionary = MegaSim.UNIT_COSTS[ukey]
@@ -2548,6 +2601,53 @@ func _render_recruit_card() -> void:
 	_sbtn(rb, Color("#3b2f16"), Color("#57441f"), Color("#d4ad54"), Color("#fff"), 7)
 	rb.pressed.connect(func(): _set_build_brush("inf"))
 	card_body.add_child(rb)
+
+	# v2.7: QUẢN LÝ 4 CHIẾN THUẬT ĐỘI HÌNH, TIẾP TẾ LƯƠNG & CẬN VỆ HOÀNG GIA
+	var my_armies := sim.get_armies_of_kingdom(pk)
+	if not my_armies.is_empty():
+		var th := Label.new(); th.text = "THẾ TRẬN 4 CHIẾN THUẬT, TIẾP TẾ & CẬN VỆ (%d đạo quân)" % my_armies.size()
+		_title(th, 14, UI_TEXT_GOLD); card_body.add_child(th)
+		for a in my_armies:
+			var aid := int(a["id"])
+			var cur_tac := String(a.get("tactic", "phalanx"))
+			var s_days := int(a.get("supply_days", 30))
+			var is_gd := bool(a.get("is_guard", false))
+			var ap := PanelContainer.new()
+			ap.add_theme_stylebox_override("panel", _box(Color("#1f1b10") if is_gd else Color("#14131c"), Color("#ffd700") if is_gd else UI_BORDER, 1, 6))
+			var avb := VBoxContainer.new(); avb.add_theme_constant_override("separation", 4); ap.add_child(avb)
+			var al := Label.new()
+			al.text = "%s%s · %d lính · Lương: %d/30 ngày · Tại %s" % [
+				"★ CẬN VỆ: " if is_gd else "", String(a.get("guard_name", a["general_name"])) if is_gd else String(a["general_name"]),
+				MegaSim.get_army_total(a), s_days, sim.get_province_name(int(a["pid"]))
+			]
+			al.add_theme_font_size_override("font_size", 12)
+			al.add_theme_color_override("font_color", UI_TEXT_NEG if s_days <= 8 else (Color("#ffd700") if is_gd else UI_TEXT_PRIMARY))
+			avb.add_child(al)
+			var thb := HBoxContainer.new(); thb.add_theme_constant_override("separation", 4); avb.add_child(thb)
+			for tk in ["phalanx", "cavalry_charge", "envelopment", "ambush"]:
+				var td: Dictionary = MegaSim.TACTIC_DEFS[tk]
+				var tb := Button.new()
+				tb.text = String(td["short"])
+				tb.clip_text = true
+				tb.custom_minimum_size = Vector2(0, 26)
+				tb.tooltip_text = "%s\n%s" % [String(td["label"]), String(td["desc"])]
+				tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				tb.add_theme_font_size_override("font_size", 11)
+				_sbtn(tb, Color("#3f3112") if cur_tac == tk else Color("#181922"), Color("#574318"), UI_TEXT_GOLD if cur_tac == tk else UI_BORDER, UI_TEXT_PRIMARY, 2)
+				var t_id: String = tk
+				var a_id := aid
+				tb.pressed.connect(func(): _toast(String(sim.set_army_tactic(a_id, t_id)["msg"])); _refresh_card())
+				thb.add_child(tb)
+			if not is_gd:
+				var gb := Button.new()
+				gb.text = "★ Phong Cận Vệ Hoàng Gia (220V · 60 Sắt · 3 Đặc tính)"
+				gb.clip_text = true
+				gb.add_theme_font_size_override("font_size", 11)
+				_sbtn(gb, Color("#38280e"), Color("#543c16"), Color("#ffd700"), Color("#ffe88a"), 2)
+				var a_id2 := aid
+				gb.pressed.connect(func(): _toast(String(sim.form_royal_guard(a_id2, "Thiên Tử Cận Vệ Quân", ["ironclad", "forced_march", "unbreakable"])["msg"])); _refresh_card())
+				avb.add_child(gb)
+			card_body.add_child(ap)
 
 func _render_tech_card() -> void:
 	var pk := sim.player_kingdom_idx

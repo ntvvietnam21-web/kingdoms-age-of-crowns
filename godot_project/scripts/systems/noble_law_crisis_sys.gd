@@ -172,14 +172,63 @@ func propose_law_reform(sim: MegaSim, kid: int, group_idx: int, opt_idx: int) ->
 	if sim.pol_sys:
 		fl[fav_f] = minf(100.0, float(fl[fav_f]) + 8.0)
 		fl[opp_f] = maxf(0.0, float(fl[opp_f]) - 10.0)
+	var probs := compute_law_stage_probs(sim, kid, fav_f, opp_f)
 	var ref := {
 		"kid": kid, "group_idx": group_idx, "opt_idx": opt_idx,
 		"label": String(opt["label"]), "months_left": int(opt["months"]), "total_months": int(opt["months"]),
+		"stage": 1, "max_stage": 3, "stalls": 0, "fav": fav_f, "opp": opp_f,
+		"pass_pct": int(probs["pass"]), "debate_pct": int(probs["debate"]), "stall_pct": int(probs["stall"]),
+		"pending_debate": {},
 	}
 	active_reforms.append(ref)
-	push_notification(sim, "LAW", "Hội đồng thông qua (%d/%d) cải cách: %s (%d tháng)." % [yes_votes, yes_votes + no_votes, opt["label"], int(opt["months"])])
+	push_notification(sim, "LAW", "Hội đồng mở Dự thảo (%d/%d): %s — Giai đoạn 1/3 (Thông qua %d%%)." % [yes_votes, yes_votes + no_votes, opt["label"], int(probs["pass"])])
 	sim.state_updated.emit()
-	return {"ok": true, "msg": "Hội đồng thông qua (%d thuận / %d chống)! Đang triển khai %s (%d tháng)." % [yes_votes, no_votes, opt["label"], int(opt["months"])]}
+	return {"ok": true, "msg": "Hội đồng thông qua (%d thuận / %d chống)! Mở Dự thảo 3 giai đoạn: %s (Tỷ lệ thông qua %d%%)." % [yes_votes, no_votes, opt["label"], int(probs["pass"])]}
+
+func compute_law_stage_probs(sim: MegaSim, kid: int, fav_f: int, opp_f: int) -> Dictionary:
+	var fl: Array = sim.pol_sys.k_faction_loy[kid] if sim.pol_sys else [60.0, 60.0, 60.0, 60.0]
+	var fav_loy := float(fl[clampi(fav_f, 0, 3)])
+	var opp_loy := float(fl[clampi(opp_f, 0, 3)])
+	var chanc_bonus := 0.0
+	if sim.court_pol_sys and kid == sim.player_kingdom_idx and sim.dyn_sys:
+		var cid: int = sim.court_pol_sys.council_cids[0]
+		if cid >= 0 and cid < sim.dyn_sys.char_count and sim.dyn_sys.c_alive[cid] == 1:
+			chanc_bonus = float(sim.dyn_sys.c_stats[cid] & 0xF) * 1.4
+	var pass_p := clampi(int(36.0 + (fav_loy - 50.0) * 0.55 + chanc_bonus), 18, 78)
+	var stall_p := clampi(int(26.0 + (55.0 - opp_loy) * 0.45 - chanc_bonus * 0.4), 8, 45)
+	var debate_p := maxi(10, 100 - pass_p - stall_p)
+	var sum_p := pass_p + debate_p + stall_p
+	if sum_p != 100:
+		pass_p = maxi(10, 100 - debate_p - stall_p)
+	return {"pass": pass_p, "debate": debate_p, "stall": stall_p}
+
+func resolve_law_debate(sim: MegaSim, kid: int, group_idx: int, choice: String) -> Dictionary:
+	for i in range(active_reforms.size()):
+		var ar: Dictionary = active_reforms[i]
+		if int(ar["kid"]) == kid and int(ar["group_idx"]) == group_idx:
+			var msg := ""
+			match choice:
+				"concede":
+					if sim.k_gold[kid] < 60:
+						return {"ok": false, "msg": "Cần 60 Vàng để nhượng bộ thuyết phục phe đối lập."}
+					sim.k_gold[kid] -= 60
+					ar["pass_pct"] = mini(90, int(ar.get("pass_pct", 50)) + 18)
+					ar["stall_pct"] = maxi(5, int(ar.get("stall_pct", 20)) - 12)
+					ar["stage"] = mini(3, int(ar.get("stage", 1)) + 1)
+					msg = "Đã nhượng bộ 60 Vàng — Đạo luật '%s' tiến lên Giai đoạn %d/3!" % [ar["label"], int(ar["stage"])]
+				"decree":
+					if sim.pol_sys:
+						sim.pol_sys.k_legitimacy[kid] = maxf(0.0, sim.pol_sys.k_legitimacy[kid] - 6.0)
+					ar["stage"] = mini(3, int(ar.get("stage", 1)) + 1)
+					msg = "Nhà Vua dùng Uy quyền (-6 Chính danh) thúc đẩy '%s' lên Giai đoạn %d/3!" % [ar["label"], int(ar["stage"])]
+				_:
+					ar["pass_pct"] = mini(85, int(ar.get("pass_pct", 50)) + 10)
+					msg = "Tiếp tục thương thuyết tại Triều đình (+10%% tỷ lệ thông qua cho '%s')." % ar["label"]
+			ar["pending_debate"] = {}
+			push_notification(sim, "LAW", msg)
+			sim.state_updated.emit()
+			return {"ok": true, "msg": msg}
+	return {"ok": false, "msg": "Không tìm thấy dự thảo luật đang tranh luận."}
 
 # ==============================================================================
 # SYS 09: 13 TẦNG LỚP XÃ HỘI, ĐÔ THỊ HÓA, BẤT BÌNH ĐẲNG & DI CƯ NỘI ĐỊA
@@ -282,19 +331,56 @@ func get_unread_count() -> int:
 	return c
 
 func monthly_tick(sim: MegaSim) -> void:
-	# 1. Tiến độ cải cách luật
+	# 1. Tiến độ cải cách luật 3 Giai đoạn (Victoria 3 Style: Dự thảo -> Tranh luận -> Ngự phê)
 	for i in range(active_reforms.size() - 1, -1, -1):
 		var ar: Dictionary = active_reforms[i]
-		ar["months_left"] = int(ar["months_left"]) - 1
-		if int(ar["months_left"]) <= 0:
-			var kid := int(ar["kid"])
+		var kid := int(ar["kid"])
+		var probs := compute_law_stage_probs(sim, kid, int(ar.get("fav", 0)), int(ar.get("opp", 1)))
+		ar["pass_pct"] = int(probs["pass"])
+		ar["debate_pct"] = int(probs["debate"])
+		ar["stall_pct"] = int(probs["stall"])
+		ar["months_left"] = maxi(0, int(ar["months_left"]) - 1)
+		var stage := int(ar.get("stage", 1))
+		var roll := int((sim.turn * 37 + kid * 13 + int(ar["group_idx"]) * 7 + stage * 19) % 100)
+		var pass_p := int(ar["pass_pct"])
+		var deb_p := int(ar["debate_pct"])
+		if roll < pass_p or int(ar["months_left"]) <= 0:
+			stage += 1
+			ar["stage"] = stage
+			ar["pending_debate"] = {}
+			if kid == sim.player_kingdom_idx and stage <= 3:
+				push_notification(sim, "LAW", "Dự thảo '%s' tiến vào Giai đoạn %d/3!" % [ar["label"], stage])
+		elif roll < pass_p + deb_p:
+			if kid == sim.player_kingdom_idx and (ar.get("pending_debate", {}) as Dictionary).is_empty():
+				ar["pending_debate"] = {
+					"title": "Tranh Luận Triều Đình: %s" % ar["label"],
+					"desc": "Các phe phái đang tranh cãi gay gắt ở Giai đoạn %d/3. Chọn phương án xử lý để đẩy nhanh tiến độ!" % stage,
+				}
+				push_notification(sim, "LAW", "Tranh luận tại Triều đình về đạo luật '%s' — cần Nhà Vua quyết định!" % ar["label"])
+		else:
+			var st := int(ar.get("stalls", 0)) + 1
+			ar["stalls"] = st
+			if kid == sim.player_kingdom_idx:
+				push_notification(sim, "LAW", "Phe đối lập cản trở '%s' (%d/3 lần cản trở)!" % [ar["label"], st])
+			if st >= 3:
+				if sim.pol_sys:
+					var fl: Array = sim.pol_sys.k_faction_loy[kid]
+					var fav_idx := clampi(int(ar.get("fav", 0)), 0, 3)
+					fl[fav_idx] = maxf(0.0, float(fl[fav_idx]) - 8.0)
+				if kid == sim.player_kingdom_idx:
+					push_notification(sim, "LAW", "Đạo luật '%s' THẤT BẠI sau 3 lần bị cản trở!" % ar["label"])
+					sim._log("CẢI CÁCH THẤT BẠI: %s bị Triều đình bác bỏ." % ar["label"])
+				active_reforms.remove_at(i)
+				continue
+
+		if stage > 3 or int(ar["months_left"]) <= 0:
 			_ensure_kingdom_houses(sim, kid)
 			var cl: Array = k_laws[kid]
 			while cl.size() < law_groups.size():
 				cl.append(0)
 			cl[int(ar["group_idx"])] = int(ar["opt_idx"])
 			if kid == sim.player_kingdom_idx:
-				push_notification(sim, "LAW", "Đạo luật %s đã chính thức có hiệu lực toàn quốc!" % ar["label"])
+				push_notification(sim, "LAW", "Đạo luật %s đã vượt qua 3 giai đoạn và chính thức có hiệu lực!" % ar["label"])
 				sim._log("CẢI CÁCH: Đạo luật %s chính thức có hiệu lực!" % ar["label"])
 			active_reforms.remove_at(i)
 

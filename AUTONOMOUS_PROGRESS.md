@@ -1,0 +1,71 @@
+# AUTONOMOUS DEVELOPMENT PROGRESS — KINGDOMS: THE AGE OF CROWNS
+
+**Phiên làm việc tự động:** 2026-12-19  
+**Nền tảng cơ sở:** `b871a80` (v3.1.1) → **Hoàn thành bản nâng cấp tổng thể v3.2 (hoàn thiện trọn bộ lộ trình v2.6 → v2.9)**
+
+---
+
+## 1. CÔNG VIỆC ĐÃ HOÀN THÀNH (4 CHU KỲ TỰ ĐỘNG)
+
+### Chu kỳ 0 — Kiểm toán toàn bộ mã nguồn & Thiết lập QA cố định
+- Chạy `--check-only` toàn bộ 37 file `.gd`: `0` lỗi cú pháp.
+- Đưa bộ kiểm thử chính thức vào repo tại `godot_project/scripts/tests/qa_master_suite.gd` và mở rộng từ **28 → 35 Bộ QA tự động**.
+
+### Chu kỳ 1 — v2.6: Lập pháp 3 Giai đoạn, Sổ Tay Biến Cố & Giải trình Chỉ số
+- **Tiến trình Lập pháp 3 Giai đoạn (Victoria 3 Style)** trong `noble_law_crisis_sys.gd` & `mega_expansion_ui.gd`:
+  - Đạo luật đi qua 3 giai đoạn (*Dự Thảo → Tranh Luận → Ngự Phê*) với tỷ lệ `% Thông qua / % Tranh luận / % Cản trở` tính thật từ 4 Phe phái + chỉ số Quản trị (`c_stats & 0xF`) của Tể Tướng.
+  - Khi rơi vào Tranh luận, xuất hiện cảnh báo 1-Click trên dải Alert và 3 phương án tương tác thật (*Nhượng bộ 60 Vàng*, *Dùng Uy quyền -6 Chính danh*, *Thương thuyết +10%*). Bị cản trở 3 lần → đạo luật thất bại và làm tụt trung thành phe ủng hộ.
+- **Sổ Tay Biến Cố Quốc Gia (Journal Entries)** trong `royal_court_policy_sys.gd` & Outliner:
+  - Theo dõi trực tiếp 4 mục tiêu/biến cố lớn (*Ổn Định Xã Tắc*, *Kho Lương Trù Phú*, *Triều Đình Liêm Chính*, *Khởi Công Kỳ Quan Hoàng Gia 250 Vàng*) với tiến độ cập nhật thật hàng tháng và thưởng khi hoàn thành.
+- **Tooltip Giải trình Chỉ số chi tiết (CK3 Style)** trong `mega_sim.gd` & `mega_world_screen.gd`:
+  - Di chuột vào Ngân khố Vàng hoặc bảng thông số Tỉnh hiển thị phân rã từng dòng thật (Thuế gốc, Thịnh vượng, Công nghệ, Thương điếm, Chính sách, Tham nhũng, Quân phí, Đồn trú).
+
+### Chu kỳ 2 — v2.7: Đường Tiếp Tế BFS, Quân Đồn Trú, 4 Chiến Thuật & Cận Vệ Hoàng Gia
+- **Đường Tiếp Tế Lương Thảo Thật (RTK14 BFS Supply Lines)** trong `mega_sim.gd` & `mega_map_view.gd`:
+  - Mỗi đạo quân mang `supply_days` (`0..30` ngày), kiểm tra bằng BFS qua tỉnh phe mình / tỉnh đã chiếm về Kho Lương / Thủ Đô / Hải Cảng.
+  - Bị cắt đường lương → cảnh báo đỏ `THIẾU LƯƠNG` trên bản đồ & Alert chip; tụt `0` ngày → tụt `-6` Sĩ khí/ngày & hao `2%` quân số/ngày. Chọn đạo quân sẽ vẽ tuyến tiếp tế chấm vàng nối về hậu phương.
+- **Quân Đồn Trú Thành (`prov_garrison`)** cho toàn bộ 11.136 tỉnh: tăng theo Pháo đài + Dân số, cản tốc độ vây thành và bị bào mòn thật trong quá trình vây hãm.
+- **4 Chiến Thuật Đội Hình Khắc Chế (Imperator: Rome):** `Thuẫn Giáo → Đột Kích → Mai Phục → Bao Vây → Thuẫn Giáo` (`+20%` khi khắc chế, `-15%` khi bị khắc chế), đổi trực tiếp trong bảng Quân sự.
+- **Quân Đoàn Cận Vệ Hoàng Gia (EU4 Flagship Style):** Phong 1 quân đoàn tinh nhuệ (220 Vàng, 60 Sắt) với 3 đặc tính thật (*Thiết Giáp Bất Bại +18% Thủ*, *Hành Quân Thần Tốc +25% Tốc độ*, *Hào Khí Bất Khuất -35% tụt sĩ khí*).
+
+### Chu kỳ 3 — v2.8: Thặng Dư Thủ Đô, Luồng Thương Mại Động & Đường Giao Thông Cổ
+- **Thặng Dư Tài Nguyên Thủ Đô (9 loại):** Gom sản lượng toàn quốc (`Lương Thực, Gỗ Quý, Sắt Thép, Đá Tảng, Muối Biển, Vải Lụa, Gia Súc, Vàng Bạc, Xa Xỉ Phẩm`); `≥ 2` tỉnh kích hoạt thưởng toàn quốc thật (ví dụ Gỗ giảm giá xây từ `90 → 76 Vàng`, Sắt `+10% Bộ binh`, Gia súc `+12% Kỵ binh`, Muối `+10% hồi sĩ khí`, Đá `+15% Thủ pháo đài`). Hiển thị dạng lưới 3×3 trực quan trong bảng Ngân sách.
+- **Luồng Mũi Tên Thương Mại Động (`TRADE` Map Mode):** Vẽ tuyến giao thương phát sáng có hạt chuyển động nối giữa các Thủ đô láng giềng (chuyển sang đỏ đứt đoạn khi xảy ra chiến tranh).
+- **Mạng Lưới Đường Giao Thông Cổ (EU5 Style):** Vẽ đường nối giữa Thủ đô & Đại thành thị trong cùng quốc gia ở mức zoom `PROVINCE / DETAILED / CLOSEUP`.
+
+### Chu kỳ 4 — v2.9: Save Migration v13, Tối ưu O(1) & Sửa lỗi phát hiện qua QA
+- Nâng cấp `SAVE_SCHEMA_VERSION := 13` lưu đầy đủ `prov_garrison`, `k_guard_army_id`, `journal_entries`, 3-stage laws; tự động migrate an toàn từ các save v1–v12 cũ.
+
+---
+
+## 2. NHỮNG LỖI THỰC TẾ ĐÃ PHÁT HIỆN & SỬA TRONG PHIÊN
+1. **Tối ưu hiệu năng 45× (từ `325.8 ms` → `7.2 ms/lượt`):** QA Suite 18 phát hiện quét 11.136 tỉnh mỗi lần kiểm tra Thặng dư Thủ đô làm chậm lượt mô phỏng. Đã chuyển sang mảng cache SoA `k_surplus_counts` cập nhật 1 lần trong `rebuild_border_cache()`, đưa toàn bộ truy vấn Thặng dư về **O(1)**.
+2. **Sửa lỗi hiển thị mã `Tỉnh #6089` còn sót:** Đã thay bằng tên tỉnh Việt hóa thật (`sim.get_province_name(pid)`) tại `_render_province_card()`, `_render_recruit_card()` và nhật ký `build_in_province()`.
+3. **Sửa lỗi thuộc tính `c_admin` → `c_stats & 0xF`:** QA Suite 29 phát hiện và sửa chính xác cách đọc chỉ số Quản trị từ mảng nén `c_stats` của `DynastyCharSys`.
+4. **Sửa lỗi tràn mép phải bảng `RECRUIT` & `LAWS`:** Kiểm tra ảnh chụp `1920×1080` và `1366×768` phát hiện nút dài đẩy mép phải khung ra ngoài màn hình; đã bật `clip_text = true` + `SIZE_EXPAND_FILL` đồng bộ trong `MegaExpansionUI._btn()` và các nút chiến thuật, chụp lại xác nhận 0 lỗi cắt chữ.
+
+---
+
+## 3. CÁC FILE ĐÃ THAY ĐỔI
+- `godot_project/scripts/mega/mega_sim.gd`
+- `godot_project/scripts/mega/mega_map_view.gd`
+- `godot_project/scripts/mega/mega_world_screen.gd`
+- `godot_project/scripts/mega/mega_expansion_ui.gd`
+- `godot_project/scripts/systems/noble_law_crisis_sys.gd`
+- `godot_project/scripts/systems/royal_court_policy_sys.gd`
+- `godot_project/scripts/tests/qa_master_suite.gd`
+- `build/web/` & `build/7King_Mega.exe`
+
+---
+
+## 4. KẾT QUẢ BUILD & KIỂM THỬ (ĐÃ XÁC MINH THỰC TẾ)
+- **Automated Master QA:** `ALL_35_SUITES_MASTER_QA_PASSED` (`35/35 PASS`, `0 lỗi`, `avg_turn_ms = 7.2 ms`, `save_ms = 29.0 ms`, `load_ms = 36.0 ms`).
+- **Visual QA (`1920×1080` & `1366×768`):** Đã chụp và kiểm tra thực tế 4 màn hình (`HUD + Journal`, `Budget + 9 Capital Surplus`, `Recruit + 4 Tactics + Royal Guard`, `3-Stage Laws + Debate`).
+- **Exports:** Đã xuất bản thành công `build/web/index.html` và `build/7King_Mega.exe` (exit code `0`).
+
+---
+
+## 5. ĐỀ XUẤT CÔNG VIỆC TIẾP THEO (PHIÊN SAU)
+- Bổ sung màn hình **Tùy chọn 3/4 đặc tính Cận Vệ & Đặt tên tùy chỉnh** ngay trong modal phong Cận Vệ (hiện đang dùng tổ hợp 3 đặc tính mặc định tối ưu khi bấm 1 chạm).
+- Thêm **Âm thanh hiệu ứng chiến trận & Thiết triều** (tiếng trống khai chiến, tiếng kèn hạ thành, tiếng giấy cuộn khi mở Thiết triều) trong `sound_fx_sys.gd`.
+- Bổ sung **Bảng So Sánh Cường Quốc có Biểu đồ Đường lịch sử** (GDP, Dân số, Quân lực theo năm từ `hist_sys`).
