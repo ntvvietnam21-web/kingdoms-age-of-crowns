@@ -942,10 +942,15 @@ func _draw() -> void:
 		var ratio := float(atk_tot) / maxf(1.0, float(atk_tot + def_tot))
 
 		draw_set_transform(bp, 0.0, Vector2(inv_z, inv_z))
-		# Biểu tượng gươm giao tranh phía trên
+		# Biểu tượng gươm giao tranh phía trên + v3.9 Tia lửa chiến trường 2D sống động
 		var pulse := 1.0 + 0.08 * sin(_time_acc * 7.0)
 		draw_circle(Vector2(0, -18), 14.0 * pulse, Color(0.68, 0.12, 0.12, 0.94))
 		draw_arc(Vector2(0, -18), 14.0 * pulse, 0, TAU, 20, Color("#ffe070"), 2.0, true)
+		for sp_i in range(6):
+			var sp_ang := _time_acc * 2.8 + float(sp_i) * (TAU / 6.0)
+			var sp_rad := 16.0 + fmod(_time_acc * 28.0 + float(sp_i) * 7.0, 14.0)
+			var sp_p := Vector2(cos(sp_ang) * sp_rad, -18.0 + sin(sp_ang) * sp_rad)
+			draw_circle(sp_p, 1.8, Color(1.0, 0.85, 0.35, 0.85))
 		if sw_ic:
 			draw_texture_rect(sw_ic, Rect2(-10, -28, 20, 20), false)
 
@@ -978,3 +983,14 @@ func _draw() -> void:
 		var br := Rect2(_box_start_world, _box_cur_world - _box_start_world).abs()
 		draw_rect(br, Color(0.98, 0.86, 0.42, 0.18), true)
 		draw_rect(br, Color("#ffe070"), false, 1.8 * inv_z)
+
+	# v3.9: Hiệu ứng Tuyết rơi nhẹ toàn cảnh khi vào Mùa Đông (siêu nhẹ 0 node, 60 FPS!)
+	if sim.season_idx == 3:
+		var v_pos := vis.position
+		var v_sz := vis.size
+		for si in range(55):
+			var fx := fmod(float((si * 97) % 1000) * 0.001 + _time_acc * 0.015 + sin(_time_acc + float(si)) * 0.01, 1.0)
+			var fy := fmod(float((si * 233) % 1000) * 0.001 + _time_acc * (0.045 + float(si % 4) * 0.012), 1.0)
+			if fx < 0.0: fx += 1.0
+			var sp := Vector2(v_pos.x + fx * v_sz.x, v_pos.y + fy * v_sz.y)
+			draw_circle(sp, (1.6 + float(si % 3) * 0.65) * inv_z, Color(0.94, 0.97, 1.0, 0.42))

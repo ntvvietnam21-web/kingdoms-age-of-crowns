@@ -107,3 +107,26 @@
 - **Bảng Hướng dẫn Phím tắt (`H`):** Modal tra cứu toàn bộ thao tác chuột, bàn phím và cảm ứng.
 - **Hòa ước AI Tự động (`resolve_organic_ai_peace_treaties`):** Các cuộc chiến AI vs AI đạt chênh lệch chiến tranh `≥ 35%` sẽ tự ký hòa ước sáp nhập tối đa 3 tỉnh và ghi vào Biên Niên Sử Thế giới, giúp bản đồ 300 vương quốc tiến hóa tự nhiên qua hàng trăm năm không bị treo chiến tranh.
 - **Kiểm thử cuối phiên:** **`ALL_45_SUITES_MASTER_QA_PASSED`** (`45/45 PASS`, `0 lỗi`, `avg_turn_ms = 7.3 ms`, `save_ms = 25.0 ms`, `load_ms = 36.0 ms`). Đã xuất bản thành công `build/7King_Mega.exe` và triển khai `build/web/` live lên GitHub Pages.
+
+---
+
+## PHIÊN TỰ ĐỘNG #3 (`/goal`) — NÂNG CẤP v3.7 → v4.0 (55-SUITE MASTER QA)
+
+### Chu kỳ 2 (v3.7) — Quản lý Save/Load 4 Ô, Main Menu v4.0 & Việt hóa 100% Quan chức
+- **Modal Quản lý Lưu / Tải 4 Ô (`_show_save_load_modal`, `list_save_slots`, `get_save_slot_meta`)**: Hỗ trợ 1 Ô Tự động lưu (`Autosave`) + 3 Ô Lưu thủ công (`Ô Lưu 1–3`) hiển thị sẵn tên Vương quốc, Ngày tháng, Số tỉnh và dung lượng nén ZSTD (`~620–740 KB`), bấm 1 chạm Lưu/Tải không lo mất tiến độ.
+- **Việt hóa 100% danh sách Quan chức Triều đình** trong `politics_civilwar_sys.gd` (loại bỏ hoàn toàn tên tiếng Anh cũ như *Vance, Aldous, Elara*).
+- Cập nhật `MainMenuScreen.GAME_VERSION` lên **`4.0.0`** (`2026.12.19`).
+
+### Chu kỳ 3 (v3.8) — Đồng minh Phòng thủ Tự động & Gọi Đồng Minh Tham Chiến
+- **Liên minh Phòng thủ Tự động Tham chiến (`declare_war`)**: Khi một quốc gia bị tấn công, toàn bộ Đồng minh (`ALLIANCE`), Hiệp ước Phòng thủ (`def_pact`) và thành viên Khối Liên minh Phòng thủ (`DEFENSE Power Bloc`) tự động tham chiến bảo vệ bên bị đánh và ghi nhận vào Biên Niên Sử.
+- **Gọi Đồng Minh Tham Chiến (`call_ally_to_war`)**: Thêm nút `📯 Gọi <Đồng minh> Tham Chiến Chống <Địch>!` ngay trong bảng Quốc gia; đồng minh đánh giá quan hệ (`≥ 15`) trước khi hưởng ứng xuất quân.
+
+### Chu kỳ 4 (v3.9) — Không khí Mùa Đông & Tia Lửa Chiến Trường 2D
+- **Tuyết rơi toàn cảnh Mùa Đông** (`mega_map_view.gd`, khi `season_idx == 3`): 55 hạt tuyết nhẹ vẽ thuần 2D (0 node thừa, giữ vững 60 FPS).
+- **Tia lửa giao tranh sống động** xoay quanh tâm các chiến trường đang diễn ra trên bản đồ.
+- Sửa tràn nhẹ mép phải bảng `AUDIENCE` (mở rộng `-640` và thu gọn phụ đề).
+
+### Chu kỳ 5 (v4.0) — 55-Suite Master QA + Stress-Test Thế giới Đa năm
+- Mở rộng [qa_master_suite.gd](file:///c:/Users/ntvvi/Downloads/7King/godot_project/scripts/tests/qa_master_suite.gd) từ **45 → 55 Suites**, bao gồm **Stress-Test 24+ tháng liên tiếp** trên 300 vương quốc / 11.136 tỉnh / 10.971 nhân vật:
+  - Kết quả thực tế: **`ALL_55_SUITES_V4_MASTER_QA_PASSED`** (`0` lỗi, `0` NaN, `avg_turn_ms = 7.3 ms`, `save_ms = 27.0 ms`, `load_ms = 37.0 ms`).
+- Xuất bản thành công cả **Windows PC (`build/7King_Mega.exe`)** và **Web / iPhone / Android (`build/web/` → `gh-pages`)**.

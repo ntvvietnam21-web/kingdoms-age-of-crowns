@@ -584,19 +584,16 @@ func _build_ui() -> void:
 	scale_btn.pressed.connect(func(): _open_card("UI_SETTINGS"))
 	chb.add_child(scale_btn)
 
-	var sv_b := Button.new(); sv_b.icon = _ic("ui_save"); sv_b.tooltip_text = "Lưu Game (ZSTD)"
+	var sv_b := Button.new(); sv_b.icon = _ic("ui_save"); sv_b.tooltip_text = "Quản Lý Lưu / Tải (4 Ô Save ZSTD v13)"
 	_sbtn(sv_b, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER)
-	sv_b.pressed.connect(func():
-		var r := sim.save_delta_compressed()
-		_toast("Đã lưu Delta ZSTD v2: %.1f KB (%.1f ms)" % [float(r.get("kb", 0)), float(r.get("ms", 0))])
-	)
+	sv_b.pressed.connect(func(): _show_save_load_modal())
 	chb.add_child(sv_b)
 
-	var ld_b := Button.new(); ld_b.icon = _ic("ui_load"); ld_b.tooltip_text = "Tải Game"
+	var ld_b := Button.new(); ld_b.icon = _ic("ui_load"); ld_b.tooltip_text = "Tải Nhanh Save Gần Nhất"
 	_sbtn(ld_b, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER)
 	ld_b.pressed.connect(func():
 		var r := sim.load_delta_compressed()
-		_toast("Đã tải Save v12 (%.1f ms)" % float(r.get("ms", 0)) if bool(r["ok"]) else String(r.get("error", "")))
+		_toast("Đã tải Save v13 (%.1f ms)" % float(r.get("ms", 0)) if bool(r["ok"]) else String(r.get("error", "")))
 	)
 	chb.add_child(ld_b)
 
@@ -1799,7 +1796,7 @@ func _open_card(mode: String) -> void:
 		if _card_history.size() > 10:
 			_card_history.remove_at(0)
 	_card_mode = mode
-	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else (-640 if mode == "LAWS" else -560)
+	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else (-640 if mode in ["LAWS", "AUDIENCE"] else -560)
 	left_card.visible = true
 	left_card.modulate.a = 0.0
 	var tw := create_tween()
@@ -1939,7 +1936,7 @@ func _show_council_dispatch_modal(seat_idx: int) -> void:
 
 func _render_audience_card() -> void:
 	card_title.text = "ĐẠI ĐIỆN THIẾT TRIỀU HẰNG MÙA"
-	card_subtitle.text = "Nghe quan dân & tướng lĩnh tâu trình — Quyết định của Ngài sẽ để lại hậu quả thực tế!"
+	card_subtitle.text = "Nghe tâu trình — Quyết định của Ngài sẽ để lại hậu quả thật!"
 	if not sim.court_pol_sys:
 		return
 	var pets := sim.court_pol_sys.seasonal_petitions
@@ -2400,6 +2397,23 @@ func _render_country_card(kid: int) -> void:
 			_sbtn(b, act[2], Color(act[2]).lightened(0.18), Color("#7a653b"), Color("#f5ebd4"), 5)
 			b.pressed.connect(act[3])
 			grid.add_child(b)
+		# v3.8: Nếu là Đồng Minh và người chơi đang có chiến tranh -> Hiện nút Gọi Đồng Minh Tham Chiến!
+		var p_enemies := sim.get_war_enemies(pk)
+		var diplo_k := sim.get_diplo(pk, kid)
+		if String(diplo_k.get("status", "")) == "ALLIANCE" and not p_enemies.is_empty():
+			for ek in p_enemies:
+				if not sim.is_at_war(kid, ek):
+					var call_b := Button.new()
+					call_b.text = "📯 Gọi %s Tham Chiến Chống %s!" % [k["name"], sim.kingdoms[ek]["name"]]
+					call_b.clip_text = true; call_b.add_theme_font_size_override("font_size", 13)
+					_sbtn(call_b, Color("#5c1d1d"), Color("#822828"), Color("#f2d06b"), Color("#fff7d6"), 6)
+					var ek_t := ek
+					call_b.pressed.connect(func():
+						var r := sim.call_ally_to_war(pk, kid, ek_t)
+						if bool(r["ok"]) and sfx_sys: sfx_sys.play_war_horn()
+						_toast(String(r["msg"])); _refresh_card()
+					)
+					card_body.add_child(call_b)
 	else:
 		var bb := Button.new(); bb.text = "Mở Ngân Sách & Thuế Suất →"; bb.icon = _ic("ui_economy")
 		_sbtn(bb, Color("#3b2f16"), Color("#57441f"), Color("#d4ad54"), Color("#fff"), 8)
@@ -3157,6 +3171,46 @@ func _open_modal(title_txt: String) -> void:
 	modal_vb.add_child(t)
 	modal_vb.add_child(HSeparator.new())
 	modal_overlay.visible = true
+
+func _show_save_load_modal() -> void:
+	_open_modal("QUẢN LÝ LƯU / TẢI GAME (4 Ô LƯU ZSTD v13)")
+	var slots := sim.list_save_slots()
+	var slot_labels := {"mega_autosave": "Tự Động Lưu (Autosave)", "slot_1": "Ô Lưu 1", "slot_2": "Ô Lưu 2", "slot_3": "Ô Lưu 3"}
+	for s in slots:
+		var sname := String(s["slot"])
+		var exists := bool(s["exists"])
+		var row := HBoxContainer.new(); row.add_theme_constant_override("separation", 8)
+		var info := Label.new(); info.size_flags_horizontal = Control.SIZE_EXPAND_FILL; info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if exists:
+			info.text = "%s\n%s · %s · %d tỉnh (%.1f KB)" % [String(slot_labels.get(sname, sname)), String(s["kingdom"]), String(s["date"]), int(s["provs"]), float(s["kb"])]
+		else:
+			info.text = "%s\n(Trống — Chưa có bản lưu)" % String(slot_labels.get(sname, sname))
+		info.add_theme_font_size_override("font_size", 13)
+		info.add_theme_color_override("font_color", UI_TEXT_GOLD if exists else UI_TEXT_MUTED)
+		row.add_child(info)
+		var b_save := Button.new(); b_save.text = "Lưu"; b_save.custom_minimum_size = Vector2(64, 34)
+		_sbtn(b_save, Color("#1f4232"), Color("#2c5e48"), UI_TEXT_POS, Color("#ffffff"), 4)
+		var sn_s := sname
+		b_save.pressed.connect(func():
+			var r := sim.save_delta_compressed(sn_s)
+			_toast("Đã lưu vào %s (%.1f KB · %.1f ms)" % [String(slot_labels.get(sn_s, sn_s)), float(r.get("kb", 0)), float(r.get("ms", 0))])
+			_show_save_load_modal()
+		)
+		row.add_child(b_save)
+		var b_load := Button.new(); b_load.text = "Tải"; b_load.custom_minimum_size = Vector2(64, 34); b_load.disabled = not exists
+		_sbtn(b_load, Color("#24364a"), Color("#34506e"), Color("#78a8d9"), Color("#ffffff"), 4)
+		b_load.pressed.connect(func():
+			var r := sim.load_delta_compressed(sn_s)
+			modal_overlay.visible = false
+			_toast("Đã tải %s (%.1f ms)" % [String(slot_labels.get(sn_s, sn_s)), float(r.get("ms", 0))] if bool(r["ok"]) else String(r.get("error", "")))
+			_refresh_hud()
+		)
+		row.add_child(b_load)
+		modal_vb.add_child(row)
+	var cls := Button.new(); cls.text = "Đóng"; cls.add_theme_font_size_override("font_size", 14)
+	_sbtn(cls, UI_BG_BTN, UI_BG_BTN_HOV, UI_BORDER, UI_TEXT_PRIMARY, 6)
+	cls.pressed.connect(func(): modal_overlay.visible = false)
+	modal_vb.add_child(cls)
 
 func _show_shortcuts_modal() -> void:
 	_open_modal("HƯỚNG DẪN ĐIỀU KHIỂN & PHÍM TẮT (NHẤN H)")

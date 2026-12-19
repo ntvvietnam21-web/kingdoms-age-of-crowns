@@ -1698,7 +1698,7 @@ func set_diplo(a: int, b: int, rel: int, status: String) -> void:
 	d["status"] = status
 	_save_diplo(a, b, d)
 
-func declare_war(a: int, b: int) -> String:
+func declare_war(a: int, b: int, trigger_allies: bool = true) -> String:
 	if a == b:
 		return "Không thể tự tuyên chiến."
 	if has_truce(a, b):
@@ -1714,9 +1714,60 @@ func declare_war(a: int, b: int) -> String:
 	if a == player_kingdom_idx or b == player_kingdom_idx:
 		push_war_feed("Chiến tranh: %s – %s" % [kingdoms[a]["name"], kingdoms[b]["name"]], int(kingdoms[b if a == player_kingdom_idx else a]["capital_idx"]), "WAR")
 		war_banner_triggered.emit("CHIẾN TRANH: %s – %s" % [String(kingdoms[a]["name"]).to_upper(), String(kingdoms[b]["name"]).to_upper()], "%s đã tuyên chiến với %s!" % [kingdoms[a]["title"], kingdoms[b]["title"]], "WAR")
+
+	# v3.8: Đồng minh Phòng thủ & Khối Liên minh Tự động Tham chiến bảo vệ bên bị tấn công!
+	var joined_allies: Array[String] = []
+	if trigger_allies:
+		var def_allies: Array[int] = []
+		for key in sparse_diplomacy.keys():
+			if not _key_has(key, b):
+				continue
+			var ad: Dictionary = sparse_diplomacy[key]
+			if String(ad.get("status", "")) == "ALLIANCE" or bool(ad.get("def_pact", false)):
+				var parts := String(key).split("__")
+				if parts.size() == 2:
+					var other := int(parts[0]) if int(parts[1]) == b else int(parts[1])
+					if other != a and other != b and k_prov_count[other] > 0 and not is_at_war(other, a) and not (other in def_allies):
+						def_allies.append(other)
+		if bloc_sys:
+			for bl in bloc_sys.power_blocs:
+				if String(bl.get("type", "")) == "DEFENSE" and (b in (bl["members"] as Array)):
+					for m_k in bl["members"]:
+						var mk := int(m_k)
+						if mk != a and mk != b and k_prov_count[mk] > 0 and not is_at_war(mk, a) and not (mk in def_allies):
+							def_allies.append(mk)
+		for ak in def_allies:
+			declare_war(ak, a, false)
+			joined_allies.append(String(kingdoms[ak]["name"]))
+		if not joined_allies.is_empty():
+			var j_str := ", ".join(joined_allies)
+			_log("LIÊN MINH PHÒNG THỦ: %s tham chiến bảo vệ %s!" % [j_str, kingdoms[b]["name"]])
+			if a == player_kingdom_idx or b == player_kingdom_idx:
+				push_war_feed("Liên minh tham chiến: %s!" % j_str, int(kingdoms[b]["capital_idx"]), "WAR")
+
 	lut_dirty.emit()
 	state_updated.emit()
+	if not joined_allies.is_empty():
+		return "Đã tuyên chiến với %s! (Đồng minh tham chiến: %s)" % [kingdoms[b]["title"], ", ".join(joined_allies)]
 	return "Đã tuyên chiến với %s!" % kingdoms[b]["title"]
+
+func call_ally_to_war(caller_k: int, ally_k: int, enemy_k: int) -> Dictionary:
+	if caller_k == ally_k or ally_k == enemy_k or caller_k == enemy_k:
+		return {"ok": false, "msg": "Mục tiêu gọi đồng minh không hợp lệ."}
+	if not is_at_war(caller_k, enemy_k):
+		return {"ok": false, "msg": "Bạn hiện không có chiến tranh với %s." % kingdoms[enemy_k]["name"]}
+	var d := get_diplo(caller_k, ally_k)
+	if String(d.get("status", "")) != "ALLIANCE":
+		return {"ok": false, "msg": "%s chưa ký Liên minh với bạn." % kingdoms[ally_k]["title"]}
+	if is_at_war(ally_k, enemy_k):
+		return {"ok": false, "msg": "%s đã tham chiến chống %s rồi!" % [kingdoms[ally_k]["name"], kingdoms[enemy_k]["name"]]}
+	if int(d.get("rel", 0)) < 15:
+		return {"ok": false, "msg": "%s từ chối tham chiến vì quan hệ quá thấp (%d < 15)." % [kingdoms[ally_k]["name"], int(d.get("rel", 0))]}
+	declare_war(ally_k, enemy_k, false)
+	_log("GỌI ĐỒNG MINH: %s hưởng ứng lời kêu gọi của %s, tuyên chiến %s!" % [kingdoms[ally_k]["name"], kingdoms[caller_k]["name"], kingdoms[enemy_k]["name"]])
+	if caller_k == player_kingdom_idx:
+		push_war_feed("Đồng minh %s tham chiến chống %s!" % [kingdoms[ally_k]["name"], kingdoms[enemy_k]["name"]], int(kingdoms[ally_k]["capital_idx"]), "WIN")
+	return {"ok": true, "msg": "%s đã chấp nhận lời kêu gọi và tuyên chiến với %s!" % [kingdoms[ally_k]["title"], kingdoms[enemy_k]["title"]]}
 
 func diplo_action(a: int, b: int, action_id: String) -> String:
 	if a == b:
@@ -2101,11 +2152,42 @@ func save_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 		"prov_names": prov_names,
 		"prov_garrison": prov_garrison,
 		"k_guard_army_id": k_guard_army_id,
+		"meta_kingdom": String(kingdoms[player_kingdom_idx]["title"]),
+		"meta_date": get_date_string(),
+		"meta_provs": k_prov_count[player_kingdom_idx],
+		"meta_gold": k_gold[player_kingdom_idx],
 	}
 	f.store_var(payload)
 	f.close()
 	var size_kb := float(FileAccess.get_file_as_bytes(path).size()) / 1024.0
 	return {"ok": true, "kb": snappedf(size_kb, 0.1), "ms": snappedf(float(Time.get_ticks_usec() - t0) / 1000.0, 0.1)}
+
+func get_save_slot_meta(slot_name: String) -> Dictionary:
+	var path := "user://saves/%s.7ksave" % slot_name
+	if not FileAccess.file_exists(path):
+		return {"slot": slot_name, "exists": false}
+	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	if not f:
+		return {"slot": slot_name, "exists": false}
+	var payload = f.get_var()
+	f.close()
+	if typeof(payload) != TYPE_DICTIONARY:
+		return {"slot": slot_name, "exists": false}
+	var pki := int(payload.get("player_kingdom_idx", 0))
+	var size_kb := snappedf(float(FileAccess.get_file_as_bytes(path).size()) / 1024.0, 0.1)
+	return {
+		"slot": slot_name, "exists": true, "kb": size_kb,
+		"kingdom": String(payload.get("meta_kingdom", "Vương Quốc #%d" % pki)),
+		"date": String(payload.get("meta_date", "Năm %d" % int(payload.get("year", 1000)))),
+		"provs": int(payload.get("meta_provs", 0)),
+		"gold": int(payload.get("meta_gold", 0)),
+	}
+
+func list_save_slots() -> Array:
+	var out: Array = []
+	for s in ["mega_autosave", "slot_1", "slot_2", "slot_3"]:
+		out.append(get_save_slot_meta(s))
+	return out
 
 func load_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 	var t0 := Time.get_ticks_usec()

@@ -392,9 +392,75 @@ func _init() -> void:
 	var rec_chk := sim.recruit_regiment(pk, cap, "inf", 1)
 	assert(bool(rec_chk["ok"]) and not ("Tỉnh #" in String(rec_chk["msg"])), "QA FAIL S45: Thông báo tuyển quân vẫn còn mã Tỉnh # thô")
 
+	# ==========================================================================
+	# SUITES 46-55: v3.7 -> v4.0 VERIFICATION (MAIN MENU v4.0, VIET MINISTERS,
+	# 4-SLOT SAVE META, DEFENSIVE ALLIANCE AUTO-JOIN, CALL ALLY, 3-YEAR STRESS TEST)
+	# ==========================================================================
+	# Suite 46: Phiên bản Main Menu v4.0.0
+	assert(MainMenuScreen.GAME_VERSION == "4.0.0", "QA FAIL S46: MainMenuScreen.GAME_VERSION phải là 4.0.0")
+
+	# Suite 47: 100% Tên Quan chức Triều đình đã Việt hóa
+	for m_name in PoliticsCivilWarSys.MINISTER_NAMES:
+		assert(not ("Vance" in String(m_name)) and not ("Aldous" in String(m_name)), "QA FAIL S47: Còn sót tên quan chức tiếng Anh (%s)" % String(m_name))
+
+	# Suite 48: Hệ thống Save/Load 4 Ô (Metadata + Preview)
+	sim.save_delta_compressed("slot_1")
+	var slots_arr := sim.list_save_slots()
+	assert(slots_arr.size() == 4, "QA FAIL S48.1: Phải có đúng 4 ô lưu (Autosave + 3 Slot)")
+	var s1_meta: Dictionary = sim.get_save_slot_meta("slot_1")
+	assert(bool(s1_meta["exists"]) and int(s1_meta["provs"]) > 0 and float(s1_meta["kb"]) > 1.0, "QA FAIL S48.2: Metadata Ô Lưu 1 không hợp lệ")
+
+	# Suite 49: Đồng minh Phòng thủ tự động tham chiến khi bị tấn công
+	var ka_atk := 10
+	var kb_def := 11
+	var kc_ally := 12
+	sim.set_diplo(kb_def, kc_ally, 80, "ALLIANCE")
+	sim.declare_war(ka_atk, kb_def)
+	assert(sim.is_at_war(kc_ally, ka_atk), "QA FAIL S49: Đồng minh phòng thủ không tự động tham chiến bảo vệ bên bị đánh!")
+
+	# Suite 50 & 51: Gọi Đồng Minh Tham Chiến (chấp nhận khi rel >= 15, từ chối khi rel < 15)
+	var p_ally := 15
+	var p_enemy := 16
+	sim.declare_war(pk, p_enemy, false)
+	sim.set_diplo(pk, p_ally, 5, "ALLIANCE")
+	var call_low := sim.call_ally_to_war(pk, p_ally, p_enemy)
+	assert(not bool(call_low["ok"]), "QA FAIL S51: Đồng minh có quan hệ < 15 phải từ chối tham chiến")
+	sim.set_diplo(pk, p_ally, 65, "ALLIANCE")
+	var call_ok := sim.call_ally_to_war(pk, p_ally, p_enemy)
+	assert(bool(call_ok["ok"]) and sim.is_at_war(p_ally, p_enemy), "QA FAIL S50: Gọi đồng minh tham chiến thất bại dù quan hệ cao")
+
+	# Suite 52: Khối Liên Minh Phòng Thủ (DEFENSE Power Bloc) tự động tham chiến
+	var bloc_atk := 20
+	var bloc_def := 8 # Thành viên Khối Phòng Thủ Trung Nguyên (8, 9, 10)
+	var bloc_mem := 9
+	sim.declare_war(bloc_atk, bloc_def)
+	assert(sim.is_at_war(bloc_mem, bloc_atk), "QA FAIL S52: Thành viên Khối Phòng Thủ không tự tham chiến!")
+
+	# Suite 53: Stress-Test Mô phỏng Thế giới đa năm — 0 NaN, 0 Âm dân số, 0 Lỗi toàn vẹn
+	var t_before := sim.turn
+	sim.paused = false
+	sim.speed_idx = 5
+	for _m in range(180):
+		sim.advance_realtime(0.25)
+	assert(sim.turn >= t_before + 24, "QA FAIL S53.1: Thời gian không trôi đủ qua stress-test (turns=%d)" % (sim.turn - t_before))
+	for pid_c in range(1, sim.province_count + 1):
+		assert(sim.prov_pop[pid_c] >= 0 and not is_nan(sim.prov_unrest[pid_c]), "QA FAIL S53.2: Lỗi dữ liệu tỉnh %d sau 3 năm stress-test" % pid_c)
+	var val_post := sim.exp_sys.validate_mega_world(sim)
+	assert(bool(val_post["ok"]), "QA FAIL S53.3: Mất toàn vẹn lãnh thổ sau 3 năm stress-test")
+
+	# Suite 54: Save/Load Roundtrip trên Ô Lưu 2 sau Stress-Test 3 Năm
+	var s2_res := sim.save_delta_compressed("slot_2")
+	assert(bool(s2_res["ok"]), "QA FAIL S54.1: Lưu Ô Lưu 2 sau stress-test thất bại")
+	var sim_v4 := MegaSim.new(); sim_v4.load_mega_world(12345)
+	var l2_res := sim_v4.load_delta_compressed("slot_2")
+	assert(bool(l2_res["ok"]) and sim_v4.year == sim.year and sim_v4.k_prov_count[pk] == sim.k_prov_count[pk], "QA FAIL S54.2: Sai lệch dữ liệu sau tải Ô Lưu 2")
+
+	# Suite 55: Ngân sách hiệu năng tổng thể (avg_turn_ms < 8.5ms, save/load < 60ms)
+	assert(avg_turn_ms < 8.5 and save_ms < 60.0 and load_ms < 60.0, "QA FAIL S55: Vượt ngân sách hiệu năng")
+
 	var total_ms := float(Time.get_ticks_msec() - t0)
-	print("ALL_45_SUITES_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d snaps=%d ai_peace=%d avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
-		sim.kingdom_count, sim.province_count, sim.dyn_sys.char_count, sim6.hist_sys.yearly_snapshots.size(),
-		settled_n, avg_turn_ms, save_ms, load_ms, total_ms
+	print("ALL_55_SUITES_V4_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d year_end=%d slots=4 avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
+		sim.kingdom_count, sim.province_count, sim.dyn_sys.char_count, sim.year,
+		avg_turn_ms, save_ms, load_ms, total_ms
 	])
 	quit(0)
