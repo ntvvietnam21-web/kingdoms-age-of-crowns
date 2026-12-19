@@ -60,8 +60,9 @@ void fragment() {
 
 	vec3 col;
 	if (pid <= 0) {
-		// AoH3 Deep Dark Maritime Ocean + Animated Wave Ripples & Soft Coastal Foam
-		vec3 deep_sea = mix(vec3(0.038, 0.068, 0.118), relief * vec3(0.42, 0.56, 0.72), 0.30);
+		// AoH3 Deep Dark Maritime Ocean + v4.7 Bathymetric Depth Gradient, Animated Wave Ripples & Soft Coastal Foam
+		vec3 abyss_sea = vec3(0.025, 0.048, 0.088);
+		vec3 deep_sea = mix(abyss_sea, relief * vec3(0.40, 0.56, 0.74), 0.34);
 		float coast_step = clamp(2.8 / max(zoom_level, 0.15), 3.0, 14.0);
 		vec2 cstep = (1.0 / map_tex_size) * coast_step;
 		float near_land = 0.0;
@@ -70,8 +71,8 @@ void fragment() {
 		if (decode_pid(uv - vec2(0.0, cstep.y)) > 0) near_land += 0.25;
 		if (decode_pid(uv + vec2(0.0, cstep.y)) > 0) near_land += 0.25;
 		float wave = sin(uv.x * 260.0 + time_sec * 0.65) * cos(uv.y * 190.0 - time_sec * 0.45);
-		vec3 shallow_sea = vec3(0.095, 0.185, 0.265) + vec3(0.015, 0.025, 0.03) * wave;
-		vec3 clean_sea = mix(deep_sea + vec3(0.008, 0.012, 0.018) * wave, shallow_sea, clamp(near_land * 0.72, 0.0, 0.62));
+		vec3 shallow_sea = vec3(0.105, 0.205, 0.285) + vec3(0.016, 0.028, 0.035) * wave;
+		vec3 clean_sea = mix(deep_sea + vec3(0.008, 0.012, 0.018) * wave, shallow_sea, clamp(near_land * 0.78, 0.0, 0.68));
 		// Subtle coastal shoreline foam shimmer
 		if (near_land >= 0.25) {
 			float foam = smoothstep(0.55, 0.95, sin((uv.x + uv.y) * 900.0 + time_sec * 1.6) * 0.5 + 0.5);
@@ -198,6 +199,17 @@ void fragment() {
 				col = mix(col, vec3(0.96, 0.96, 0.92), is_prov_edge ? 0.82 : 0.14);
 			}
 		}
+	}
+
+	// v4.7 (#41): Bóng mây trôi mềm mại trên đại lục ở World & Regional View (100% GPU, 0 CPU!)
+	float cloud_vis = 1.0 - smoothstep(0.45, 1.35, zoom_level);
+	if (cloud_vis > 0.02) {
+		vec2 cuv1 = uv * vec2(5.5, 2.8) + vec2(time_sec * 0.0045, time_sec * 0.0018);
+		vec2 cuv2 = uv * vec2(11.0, 5.5) - vec2(time_sec * 0.0028, -time_sec * 0.0022);
+		float c1 = sin(cuv1.x * 6.283 + sin(cuv1.y * 4.5)) * cos(cuv1.y * 6.283 - cos(cuv1.x * 3.8));
+		float c2 = sin(cuv2.x * 6.283) * cos(cuv2.y * 6.283);
+		float cloud_mask = smoothstep(0.32, 0.88, (c1 * 0.65 + c2 * 0.35) * 0.5 + 0.5);
+		col = mix(col, col * 0.84 + vec3(0.06, 0.07, 0.08), cloud_mask * 0.28 * cloud_vis);
 	}
 
 	COLOR = vec4(col, 1.0);

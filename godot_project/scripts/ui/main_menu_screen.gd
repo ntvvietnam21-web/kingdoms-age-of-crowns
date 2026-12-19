@@ -12,7 +12,7 @@ signal load_save_slot(slot_name: String)
 signal open_mega_world
 signal start_observer
 
-const GAME_VERSION := "4.0.0"
+const GAME_VERSION := "5.2.0"
 const BUILD_NUMBER := "2026.12.19"
 
 const DIFFICULTIES := [

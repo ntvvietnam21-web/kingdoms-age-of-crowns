@@ -130,3 +130,25 @@
 - Mở rộng [qa_master_suite.gd](file:///c:/Users/ntvvi/Downloads/7King/godot_project/scripts/tests/qa_master_suite.gd) từ **45 → 55 Suites**, bao gồm **Stress-Test 24+ tháng liên tiếp** trên 300 vương quốc / 11.136 tỉnh / 10.971 nhân vật:
   - Kết quả thực tế: **`ALL_55_SUITES_V4_MASTER_QA_PASSED`** (`0` lỗi, `0` NaN, `avg_turn_ms = 7.3 ms`, `save_ms = 27.0 ms`, `load_ms = 37.0 ms`).
 - Xuất bản thành công cả **Windows PC (`build/7King_Mega.exe`)** và **Web / iPhone / Android (`build/web/` → `gh-pages`)**.
+
+---
+
+## PHIÊN TỰ ĐỘNG #4 (`/goal`) — ĐẠI NÂNG CẤP 45 TÍNH NĂNG (`v4.1 → v5.2`) + PLAYTEST & 100-SUITE QA
+
+### Các Module mới & Nâng cấp cốt lõi
+1. **`GrandDiplomacyBalanceSys` (`#01–#17`, `#40`):**
+   - Đại tu Ngoại giao chống spam: Cải thiện & Phỉ báng tốn Điểm Ngoại giao + Vàng + Hồi chiêu 6 tháng; Bảng điểm đánh giá Liên minh công khai (Quan hệ, Tin cậy, Kẻ thù chung, Khoảng cách, Tôn giáo, Văn hóa, Quân lực, AE, Max 3 Liên minh); Kẻ thù truyền kiếp (3 nước); Chiến phí trả góp 60 tháng; Đe dọa Chiến tranh; Mạng lưới Gián điệp `0–100%` + 4 đòn hiểm; Đình chiến trắng & Ân tình Đồng minh.
+   - Cân bằng chống quá dễ/quá khó: Quá tải Hành chính, Kiệt quệ Chiến tranh, Liên minh Ngăn chặn (AE), Thưởng Thủ Quê Hương +15% & -20% quân phí & +15% thuế cho Tiểu quốc (`< 20` tỉnh), 3 Đoàn Lính Đánh Thuê Cứu Quốc, Phá sản xóa nợ & 5 Độ khó / 4 Kịch bản thật.
+2. **`NavalTechSocietySys` (`#18–#39`):**
+   - Hải quân (3 loại tàu), Phong tỏa Hải cảng (`-60%` thương mại), Hải chiến, Sao Cựu Binh (`0–5★`), Luyện quân thời bình, Tách đôi & Hợp nhất quân, Tiêu thổ kháng chiến, Bắt sống & Đòi tiền chuộc Tướng địch.
+   - Nội chiến thực chiến & Quân khởi nghĩa 3 hướng xử lý, Quốc hôn liên quốc gia, Âm mưu Triều đình & Xét xử, Phong tước ban đất, Đại hội Diên Hồng 4 phe phái.
+   - Thuế riêng từng tỉnh (`Miễn thuế / Chuẩn / Cao`), Dịch bệnh & Cách ly, Chợ Đen, Cây Công nghệ 3 nhánh 18 mục (4 Thời đại, tăng tầm tiếp tế BFS `14 → 18 → 22`), AI 4 tính cách & Chế độ Quan sát Observer 5x.
+3. **Đại tu Đồ họa, Bản đồ & UI (`#41–#45`):**
+   - Shader `world_map.gdshader`: Bóng mây trôi GPU (0 CPU) + Sóng biển phân tầng độ sâu.
+   - `mega_map_view.gd`: Khói lửa công thành, hào quang vàng quanh Thủ đô người chơi, huy hiệu Hạm đội/Phong tỏa & biểu tượng Nổi loạn.
+4. **Playtest Thực Chiến & Tự Nhận Xét (`PLAYTEST_REVIEW_REPORT.md`):**
+   - Chơi thử 2 chiến dịch (Đại quốc Valoria & Tiểu quốc Myria `< 20` tỉnh) ở 3 độ phân giải (`1920×1080`, `1366×768`, iPhone `844×390`).
+   - Phát hiện và sửa dứt điểm 3 vấn đề thực tế: lỗi nút `Xem Tỉnh Vùng Đất -1`, Quá tải Hành chính quá gắt ngay đầu game (`45 → 75 + Tech×10`), và nhịp kinh tế Tiểu quốc (`+15%` thuế nội địa).
+5. **100-Suite Master QA & Stress-Test Đa Năm:**
+   - Kết quả thực tế: **`ALL_100_SUITES_V5_MASTER_QA_PASSED`** (`100/100 PASS`, `0` lỗi, `301` vương quốc sau ly khai hữu cơ, `11.136` tỉnh, `11.700` nhân vật 2D Việt hóa, `avg_turn_ms = 7.6 ms`, `save_ms = 28.0 ms`, `load_ms = 34.0 ms`, Save v14 tương thích ngược 100%).
+   - Đã xuất bản thành công `build/7King_Mega.exe` và triển khai `build/web/` live lên `gh-pages`.

@@ -19,7 +19,7 @@ signal peace_offer_received(offer: Dictionary)
 signal war_banner_triggered(title: String, subtitle: String, tone: String)
 
 const STATIC_PATH := "res://data/mega_world/mega_world_static.json"
-const SAVE_SCHEMA_VERSION := 13
+const SAVE_SCHEMA_VERSION := 14
 const SEASON_ORDER := ["SPRING", "SUMMER", "AUTUMN", "WINTER"]
 const SEASON_LABELS := {"SPRING": "Mùa Xuân", "SUMMER": "Mùa Hạ", "AUTUMN": "Mùa Thu", "WINTER": "Mùa Đông"}
 const MONTH_NAMES := ["", "Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4", "Tháng 5", "Tháng 6", "Tháng 7", "Tháng 8", "Tháng 9", "Tháng 10", "Tháng 11", "Tháng 12"]
@@ -166,6 +166,8 @@ var law_sys: NobleLawCrisisSys
 var bloc_sys: DiplomacyBlocSys
 var hist_sys: WorldHistoryObjSys
 var court_pol_sys: RoyalCourtPolicySys
+var grand_dip_sys: GrandDiplomacyBalanceSys
+var naval_tech_sys: NavalTechSocietySys
 var mission_tree: Array = [] # 12-node branching mission tree
 var k_legacies: Dictionary = {} # kid -> Array[String]
 var war_feed: Array = [] # [{date, text, pid, tone}] live feed for bottom-right HUD
@@ -382,6 +384,10 @@ func load_mega_world(seed_override: int = -1) -> bool:
 	merit_sys.init_for_world(self)
 	court_pol_sys = RoyalCourtPolicySys.new()
 	court_pol_sys.init_for_world(self)
+	grand_dip_sys = GrandDiplomacyBalanceSys.new()
+	grand_dip_sys.init_for_world(self)
+	naval_tech_sys = NavalTechSocietySys.new()
+	naval_tech_sys.init_for_world(self)
 
 	sparse_diplomacy.clear()
 	chronicle = [
@@ -960,17 +966,19 @@ func _process_armies_daily() -> bool:
 		var path: PackedInt32Array = a["path"]
 		var g_traits: Array = a.get("guard_traits", [])
 
-		# v2.7: KIỂM TRA ĐƯỜNG TIẾP TẾ LƯƠNG THẢO (RTK14 SUPPLY LINES — 2 NGÀY/LẦN CHO SIÊU NHẸ!)
+		# v2.7 + v4.7: KIỂM TRA ĐƯỜNG TIẾP TẾ LƯƠNG THẢO (TẦM TĂNG THEO CÔNG NGHỆ 14 -> 22 CHẶNG + TIÊU THỔ)
 		if ((day + aid) % 2 == 0) or not a.has("supply_days"):
-			var sup := check_army_supply(a, 14)
+			var s_range := naval_tech_sys.get_supply_range(own) if naval_tech_sys else 14
+			var sup := check_army_supply(a, s_range)
 			var s_ok := bool(sup["ok"])
-			a["supply_ok"] = s_ok
+			var is_scorch := (naval_tech_sys != null and naval_tech_sys.scorched_provs.has(cur_pid) and prov_owner[cur_pid] != own)
+			a["supply_ok"] = s_ok and not is_scorch
 			a["supply_source_pid"] = int(sup["source_pid"])
 			var s_days := int(a.get("supply_days", 30))
-			if s_ok:
+			if s_ok and not is_scorch:
 				a["supply_days"] = mini(30, s_days + 4)
 			else:
-				a["supply_days"] = maxi(0, s_days - 2)
+				a["supply_days"] = maxi(0, s_days - (5 if is_scorch else 2))
 				if int(a["supply_days"]) == 0:
 					var mor_drop := 3.9 if ("unbreakable" in g_traits) else 6.0
 					a["morale"] = maxf(5.0, float(a["morale"]) - mor_drop)
@@ -1187,11 +1195,23 @@ func _process_battles_daily() -> bool:
 		if season_idx == 3:
 			atk_mult *= 0.85
 
-		# v2.7: Khắc chế 4 Chiến Thuật Đội Hình (Imperator: Rome) + Đặc tính Quân Đoàn Cận Vệ + Thặng dư Thủ Đô
+		# v2.7 + v4.3–v4.7: Khắc chế 4 Chiến Thuật + Cận Vệ + Thặng dư Thủ Đô + Sao Cựu Binh + Underdog + Phá sản + Tech
 		var atk_tac := String(atk.get("tactic", "phalanx"))
 		var def_tac := String(def.get("tactic", "phalanx"))
 		atk_mult *= get_tactic_multiplier(atk_tac, def_tac)
 		def_mult *= get_tactic_multiplier(def_tac, atk_tac)
+		atk_mult *= (1.0 + float(atk.get("veterancy", 0.0)) * 0.05)
+		def_mult *= (1.0 + float(def.get("veterancy", 0.0)) * 0.05)
+		if grand_dip_sys:
+			if grand_dip_sys.is_underdog(self, int(def["owner"])) and prov_owner[pid] == int(def["owner"]):
+				def_mult *= 1.15 # #14: Thưởng Phòng thủ Quê hương cho Tiểu Quốc
+			if int(atk["owner"]) < grand_dip_sys.k_bankrupt_months.size() and grand_dip_sys.k_bankrupt_months[int(atk["owner"])] > 0:
+				atk_mult *= 0.65
+			if int(def["owner"]) < grand_dip_sys.k_bankrupt_months.size() and grand_dip_sys.k_bankrupt_months[int(def["owner"])] > 0:
+				def_mult *= 0.65
+		if naval_tech_sys:
+			if naval_tech_sys.has_tech(int(atk["owner"]), "tm_6"): atk_mult *= 1.15
+			if naval_tech_sys.has_tech(int(def["owner"]), "tm_6"): def_mult *= 1.15
 		var atk_gt: Array = atk.get("guard_traits", [])
 		var def_gt: Array = def.get("guard_traits", [])
 		if "ironclad" in def_gt:
@@ -1228,6 +1248,10 @@ func _process_battles_daily() -> bool:
 				loser_army["inf"] = 0; loser_army["cav"] = 0; loser_army["arc"] = 0; loser_army["siege"] = 0
 			_add_war_battle_score(win_k, lose_k, 10.0)
 			k_gold[win_k] += 35
+			var winner_army := atk if atk_won else def
+			winner_army["veterancy"] = minf(5.0, float(winner_army.get("veterancy", 0.0)) + 0.5)
+			if naval_tech_sys and (int(b["days"]) >= 3) and rng.randf() < 0.28:
+				naval_tech_sys.record_captured_general(self, win_k, lose_k, String(loser_army["general_name"]))
 
 			if win_k == player_kingdom_idx or lose_k == player_kingdom_idx:
 				var rep := {
@@ -1287,8 +1311,15 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 			continue
 		var pop := float(prov_pop[pid])
 		var prs_mul := 0.65 + (prov_prosperity[pid] / 100.0) * 0.70
-		tax_g += (pop / 420.0) * tax_r * prs_mul * tech_mul
-		trade_g += float(prov_market[pid]) * 9.5 * prs_mul + (4.0 if prov_loc[pid] in [0, 6, 9] else 0.0)
+		var ptax_mul := 1.0
+		if naval_tech_sys and pid < naval_tech_sys.prov_tax_mode.size():
+			var pm := naval_tech_sys.prov_tax_mode[pid]
+			ptax_mul = 0.0 if pm == 0 else (1.30 if pm == 2 else 1.0)
+		tax_g += (pop / 420.0) * tax_r * prs_mul * tech_mul * ptax_mul
+		var p_tr := float(prov_market[pid]) * 9.5 * prs_mul + (4.0 if prov_loc[pid] in [0, 6, 9] else 0.0)
+		if naval_tech_sys and naval_tech_sys.blockaded_provs.has(pid):
+			p_tr *= 0.40 # #19: Phong tỏa hải cảng cắt -60% thương mại!
+		trade_g += p_tr
 		food_net += (13.0 + float(prov_farm[pid]) * 16.0) * s_mod_food - (pop / 820.0)
 		iron_net += (4.0 if prov_terrain[pid] in [2, 5] else 1.0) + (3.0 if prov_loc[pid] == 7 else 0.0)
 		mp_net += pop / 520.0
@@ -1332,6 +1363,16 @@ func forecast_monthly_budget(kid: int) -> Dictionary:
 	if surp[5] >= 2: trade_g *= 1.08  # Vải lụa
 	if surp[7] >= 2: tax_leg_mul *= 1.10 # Vàng bạc
 	if surp[8] >= 2: tax_leg_mul *= 1.06 # Xa xỉ phẩm
+	if grand_dip_sys:
+		if kid < grand_dip_sys.k_war_exhaustion.size() and grand_dip_sys.k_war_exhaustion[kid] > 10.0:
+			tax_leg_mul *= maxf(0.60, 1.0 - grand_dip_sys.k_war_exhaustion[kid] * 0.003) # #12: Kiệt quệ Chiến tranh giảm thuế
+		if grand_dip_sys.is_underdog(self, kid):
+			upk_leg_mul *= 0.80 # #14: Tiểu quốc giảm 20% quân phí
+			tax_leg_mul *= 1.15 # v5.1 Playtest fix: +15% thuế nội địa giúp Tiểu quốc có nhịp phát triển năng động!
+	if naval_tech_sys:
+		if naval_tech_sys.has_tech(kid, "te_1"): food_net *= 1.12
+		if naval_tech_sys.has_tech(kid, "te_5"): trade_g *= 1.22
+		if naval_tech_sys.has_tech(kid, "te_6"): tax_leg_mul *= 1.18
 	var gross_g := tax_g * tax_leg_mul * (pol_sys.get_tax_efficiency_mult(kid) if pol_sys else 1.0) + trade_g + (econ_sys.k_trade_value[kid] if (econ_sys and kid < econ_sys.k_trade_value.size()) else 0.0) + maxf(0.0, vassal_g)
 	var marshal_disc := (1.0 - (float(pol_sys.get_council_skill(1)) * 0.03 if (pol_sys and kid == player_kingdom_idx) else 0.0)) * upk_leg_mul
 	var army_upkeep := float(k_soldiers[kid]) * 0.045 * marshal_disc + pol_upk
@@ -1548,6 +1589,10 @@ func _step_month() -> void:
 		court_pol_sys.monthly_tick(self)
 		if month in [3, 6, 9, 12]:
 			court_pol_sys.generate_seasonal_petitions(self)
+	if grand_dip_sys:
+		grand_dip_sys.monthly_tick(self)
+	if naval_tech_sys:
+		naval_tech_sys.monthly_tick(self)
 	if infra_sys:
 		infra_sys.monthly_tick(self)
 	if pol_sys:
@@ -1745,6 +1790,11 @@ func declare_war(a: int, b: int, trigger_allies: bool = true) -> String:
 			if a == player_kingdom_idx or b == player_kingdom_idx:
 				push_war_feed("Liên minh tham chiến: %s!" % j_str, int(kingdoms[b]["capital_idx"]), "WAR")
 
+	if grand_dip_sys:
+		grand_dip_sys.war_start_turn[_dkey(a, b)] = turn
+		if trigger_allies and a < grand_dip_sys.k_ae.size():
+			grand_dip_sys.k_ae[a] = minf(100.0, grand_dip_sys.k_ae[a] + 8.0)
+
 	lut_dirty.emit()
 	state_updated.emit()
 	if not joined_allies.is_empty():
@@ -1776,15 +1826,35 @@ func diplo_action(a: int, b: int, action_id: String) -> String:
 	var rel := int(d["rel"])
 	match action_id:
 		"improve":
-			d["rel"] = mini(100, rel + 18)
+			if grand_dip_sys:
+				var cd := grand_dip_sys.is_on_cooldown(self, a, b, "improve")
+				if cd > 0:
+					return "Sứ giả vừa đi thăm %s — chờ %d tháng nữa!" % [kingdoms[b]["name"], cd]
+				if k_diplo_pts[a] < 8.0 or k_gold[a] < 25:
+					return "Cần 8 Điểm Ngoại giao & 25 Vàng để cử sứ bộ Cải thiện quan hệ."
+				k_diplo_pts[a] -= 8.0; k_gold[a] -= 25
+				grand_dip_sys.set_cooldown(self, a, b, "improve", 6)
+				grand_dip_sys.add_trust(a, b, 5.0)
+			d["rel"] = mini(100, rel + 12)
 			_save_diplo(a, b, d)
 			state_updated.emit()
-			return "Cải thiện quan hệ với %s (+18)." % kingdoms[b]["name"]
+			return "Cử sứ bộ cải thiện quan hệ với %s (+12 Quan hệ, +5 Tin cậy · Hồi chiêu 6 th)." % kingdoms[b]["name"]
 		"insult":
+			if grand_dip_sys:
+				var cd := grand_dip_sys.is_on_cooldown(self, a, b, "insult")
+				if cd > 0:
+					return "Cần chờ %d tháng nữa mới có thể gửi công hàm Phỉ báng tiếp." % cd
+				if k_diplo_pts[a] < 5.0:
+					return "Cần 5 Điểm Ngoại giao để gửi công hàm Phỉ báng."
+				k_diplo_pts[a] -= 5.0
+				grand_dip_sys.set_cooldown(self, a, b, "insult", 6)
+				var rivs: Array = grand_dip_sys.k_rivals.get(a, [])
+				if b in rivs:
+					k_legacy_pts[a] += 8.0
 			d["rel"] = maxi(-100, rel - 25)
 			_save_diplo(a, b, d)
 			state_updated.emit()
-			return "Đã gửi lời phỉ báng tới %s (-25 quan hệ)." % kingdoms[b]["name"]
+			return "Đã gửi lời phỉ báng tới %s (-25 quan hệ · Hồi chiêu 6 th)." % kingdoms[b]["name"]
 		"gift":
 			if k_gold[a] < 100:
 				return "Cần 100 Vàng để tặng quà ngoại giao."
@@ -1824,16 +1894,27 @@ func diplo_action(a: int, b: int, action_id: String) -> String:
 			state_updated.emit()
 			return "%s đã cấp Quyền Hành Quân Qua Lãnh Thổ!" % kingdoms[b]["name"]
 		"alliance":
-			if String(d["status"]) == "WAR" or rel < 25:
+			if String(d["status"]) == "WAR":
+				return "Không thể lập Liên minh khi đang chiến tranh."
+			if grand_dip_sys:
+				var ev := grand_dip_sys.evaluate_alliance_acceptance(self, a, b)
+				if not bool(ev["accept"]):
+					var r_txt := ", ".join((ev["reasons"] as Array).slice(0, 3))
+					return "%s TỪ CHỐI Liên minh (Điểm %+d < +10): %s" % [kingdoms[b]["name"], int(ev["score"]), r_txt]
+			elif rel < 25:
 				return "%s yêu cầu quan hệ ≥ +25 để lập Liên minh (hiện: %+d)." % [kingdoms[b]["name"], rel]
 			d["status"] = "ALLIANCE"
 			d["rel"] = mini(100, rel + 15)
 			_save_diplo(a, b, d)
+			if grand_dip_sys:
+				grand_dip_sys.add_trust(a, b, 10.0)
 			_log("LIÊN MINH: %s kết đồng minh với %s." % [kingdoms[a]["title"], kingdoms[b]["title"]])
 			lut_dirty.emit()
 			state_updated.emit()
-			return "Đã lập Liên Minh với %s!" % kingdoms[b]["title"]
+			return "Đã lập Liên Minh chính thức với %s (+10 Độ Tin Cậy)!" % kingdoms[b]["title"]
 		"spy":
+			if grand_dip_sys:
+				return String(grand_dip_sys.build_spy_network(self, a, b)["msg"])
 			if k_gold[a] < 80:
 				return "Cần 80 Vàng để cài gián điệp kích động bất ổn."
 			k_gold[a] -= 80
@@ -2147,6 +2228,8 @@ func save_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 		"cmd_state": cmd_sys.export_state() if cmd_sys else {},
 		"merit_state": merit_sys.export_state() if merit_sys else {},
 		"court_pol_state": court_pol_sys.export_state() if court_pol_sys else {},
+		"grand_dip_state": grand_dip_sys.export_state() if grand_dip_sys else {},
+		"naval_tech_state": naval_tech_sys.export_state() if naval_tech_sys else {},
 		"k_legacies": k_legacies,
 		"mission_tree": mission_tree,
 		"prov_names": prov_names,
@@ -2304,6 +2387,10 @@ func load_delta_compressed(slot_name: String = "mega_autosave") -> Dictionary:
 		merit_sys.init_for_world(self)
 	if court_pol_sys:
 		court_pol_sys.import_state(payload.get("court_pol_state", {}), self)
+	if grand_dip_sys:
+		grand_dip_sys.import_state(payload.get("grand_dip_state", {}), self)
+	if naval_tech_sys:
+		naval_tech_sys.import_state(payload.get("naval_tech_state", {}), self)
 	if payload.has("k_legacies"):
 		k_legacies = payload["k_legacies"]
 	if payload.has("mission_tree") and not (payload["mission_tree"] as Array).is_empty():

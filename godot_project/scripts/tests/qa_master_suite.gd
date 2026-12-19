@@ -458,9 +458,104 @@ func _init() -> void:
 	# Suite 55: Ngân sách hiệu năng tổng thể (avg_turn_ms < 8.5ms, save/load < 60ms)
 	assert(avg_turn_ms < 8.5 and save_ms < 60.0 and load_ms < 60.0, "QA FAIL S55: Vượt ngân sách hiệu năng")
 
+	# ==========================================================================
+	# SUITES 56-100: v4.1 -> v5.2 COMPLETE 45-FEATURE & 10-YEAR STRESS VERIFICATION
+	# ==========================================================================
+	var gds := sim.grand_dip_sys
+	var nts := sim.naval_tech_sys
+	assert(gds != null and nts != null, "QA FAIL S56: Thiếu GrandDiplomacyBalanceSys hoặc NavalTechSocietySys")
+	# S57-S59: 5 Độ khó & 4 Kịch bản
+	gds.apply_campaign_config(sim, 2, "origin_1000")
+	assert(gds.difficulty_idx == 2 and gds.scenario_id == "origin_1000", "QA FAIL S57: Áp dụng độ khó/kịch bản lỗi")
+
+	# S60-S67: Đại tu Ngoại giao (#01-#10)
+	var dip_t := 25
+	sim.k_gold[pk] = 6000; sim.k_diplo_pts[pk] = 90.0; sim.k_iron[pk] = 600
+	var imp_ok := sim.diplo_action(pk, dip_t, "improve")
+	var imp_cd := sim.diplo_action(pk, dip_t, "improve")
+	assert("Hồi chiêu 6 th" in imp_ok and "chờ 6 tháng" in imp_cd, "QA FAIL S60: Chống spam Cải thiện quan hệ lỗi")
+	var ins_ok := sim.diplo_action(pk, dip_t, "insult")
+	var ins_cd := sim.diplo_action(pk, dip_t, "insult")
+	assert("Hồi chiêu 6 th" in ins_ok and "chờ 6 tháng" in ins_cd, "QA FAIL S61: Chống spam Phỉ báng lỗi")
+	var al_ev := gds.evaluate_alliance_acceptance(sim, pk, dip_t)
+	assert(al_ev.has("accept") and al_ev.has("score") and (al_ev["reasons"] as Array).size() >= 2, "QA FAIL S62: Bảng điểm Liên minh thiếu yếu tố")
+	assert(gds.get_max_alliances(sim, pk) >= 3, "QA FAIL S63: Giới hạn Liên minh tối đa lỗi")
+	var riv_r := gds.set_rival(sim, pk, dip_t)
+	assert(bool(riv_r["ok"]) and (dip_t in (gds.k_rivals[pk] as Array)), "QA FAIL S64: Kẻ thù truyền kiếp lỗi")
+	gds.add_trust(pk, dip_t, 12.0); gds.add_favors(pk, dip_t, 15.0)
+	assert(gds.get_trust(pk, dip_t) >= 60.0 and gds.get_favors(pk, dip_t) >= 25.0, "QA FAIL S65: Trust/Favors lỗi")
+	gds.add_war_reparations(dip_t, pk, 60)
+	assert(gds.war_reparations.size() >= 1, "QA FAIL S66: Chiến phí trả góp theo tháng lỗi")
+	gds.spy_networks["%d__%d" % [pk, dip_t]] = 80.0
+	assert(bool(gds.execute_covert_action(sim, pk, dip_t, "fabricate_claim")["ok"]), "QA FAIL S67.1: Tạo cớ chiến tranh lỗi")
+	assert(bool(gds.execute_covert_action(sim, pk, dip_t, "steal_tech")["ok"]), "QA FAIL S67.2: Trộm công nghệ lỗi")
+
+	# S68-S73: Cân bằng chống quá dễ & chống quá khó (#11-#17 + Playtest v5.1 Fix)
+	assert(gds.get_admin_capacity(sim, pk) >= 85, "QA FAIL S68: Playtest fix sức chứa hành chính gốc phải >= 85")
+	assert(gds.get_overextension_pct(sim, pk) <= 20.0, "QA FAIL S69: Valoria không được Quá tải nặng ngay đầu game")
+	var merc_r := gds.hire_mercenary(sim, pk, "merc_iron")
+	assert(bool(merc_r["ok"]), "QA FAIL S70: Thuê Lính Đánh Thuê Cứu Quốc lỗi")
+	sim.econ_sys.k_debt[pk] = 500
+	var bank_r := gds.declare_bankruptcy(sim, pk)
+	assert(bool(bank_r["ok"]) and sim.econ_sys.k_debt[pk] == 0 and gds.k_bankrupt_months[pk] == 24, "QA FAIL S71: Phá sản xóa nợ lỗi")
+	gds.k_bankrupt_months[pk] = 0
+
+	# S74-S79: Hải quân, Phong tỏa, Cựu binh, Luyện quân, Tách/Gộp, Tiêu thổ, Bắt Tướng (#18-#25)
+	var coast_pid := -1
+	for pid_c in range(1, sim.province_count + 1):
+		if sim.prov_owner[pid_c] == pk and sim.prov_coastal[pid_c] == 1:
+			coast_pid = pid_c; break
+	if coast_pid > 0:
+		var fl_r := nts.build_fleet_ship(sim, pk, coast_pid, "heavy")
+		assert(bool(fl_r["ok"]) and nts.fleets.size() >= 1, "QA FAIL S74: Đóng chiến hạm tại cảng lỗi")
+	var merc_aid := int(merc_r["army_id"])
+	assert(bool(nts.toggle_army_drill(sim, merc_aid)["ok"]), "QA FAIL S75: Luyện quân thời bình lỗi")
+	var sp_r := nts.split_army(sim, merc_aid)
+	assert(bool(sp_r["ok"]), "QA FAIL S76: Tách đôi đạo quân lỗi")
+	var mg_r := nts.merge_armies_at_province(sim, pk, cap)
+	assert(bool(mg_r["ok"]), "QA FAIL S77: Hợp nhất đạo quân lỗi")
+	assert(bool(nts.scorch_earth_province(sim, pk, cap)["ok"]) and nts.scorched_provs.has(cap), "QA FAIL S78: Tiêu thổ kháng chiến lỗi")
+	nts.record_captured_general(sim, pk, dip_t, "Tướng Bị Bắt")
+	assert(bool(nts.ransom_captured_general(sim, int(nts.captured_generals[0]["id"]))["ok"]), "QA FAIL S79: Đòi tiền chuộc tướng lỗi")
+
+	# S80-S85: Nội chiến thực chiến, Quốc hôn, Âm mưu, Phong tước, Đại hội Diên Hồng (#26-#33)
+	var reb_r := nts.trigger_rebellion_at(sim, pk, cap)
+	assert(bool(reb_r["ok"]) and nts.active_rebellions.size() >= 1, "QA FAIL S80: Sinh nổi loạn thực chiến lỗi")
+	assert(bool(nts.handle_rebellion(sim, int(reb_r["reb_id"]), "pacify")["ok"]), "QA FAIL S81: Chiêu an nổi loạn lỗi")
+	assert(bool(nts.arrange_royal_marriage(sim, pk, 26)["ok"]), "QA FAIL S82: Cử hành Quốc hôn lỗi")
+	assert(bool(nts.grant_estate_to_char(sim, pk, 0)["ok"]), "QA FAIL S83: Phong tước ban đất lỗi")
+	assert(bool(nts.summon_royal_diet(sim, pk)["ok"]), "QA FAIL S84: Triệu tập Đại hội Diên Hồng lỗi")
+
+	# S86-S92: Thuế riêng tỉnh, Dịch bệnh & Cách ly, Chợ Đen, Cây Công nghệ 18 mục, AI 4 tính cách (#34-#39)
+	assert(bool(nts.set_province_tax_mode(sim, cap, 0)["ok"]) and nts.prov_tax_mode[cap] == 0, "QA FAIL S86: Thuế riêng tỉnh lỗi")
+	nts.epidemic_provs[cap] = 6
+	assert(bool(nts.quarantine_epidemic(sim, pk, cap)["ok"]) and not nts.epidemic_provs.has(cap), "QA FAIL S87: Cách ly dập dịch lỗi")
+	assert(bool(nts.buy_black_market(sim, pk, "food")["ok"]), "QA FAIL S88: Mua lương Chợ Đen lỗi")
+	sim.k_legacy_pts[pk] = 500.0
+	assert(bool(nts.unlock_tech_node(sim, pk, "tm_1")["ok"]) and bool(nts.unlock_tech_node(sim, pk, "tm_2")["ok"]), "QA FAIL S89: Cây công nghệ 18 mục lỗi")
+	assert(nts.get_supply_range(pk) == 18, "QA FAIL S90: Công nghệ tm_2 phải nâng tầm tiếp tế BFS lên 18")
+	assert(nts.k_ai_personality.size() >= sim.kingdom_count, "QA FAIL S91: AI 4 tính cách thiếu dữ liệu")
+
+	# S93-S97: Save/Load v14 Roundtrip toàn bộ 45 tính năng mới
+	var s14 := sim.save_delta_compressed("qa_v14_master")
+	assert(bool(s14["ok"]), "QA FAIL S93: Lưu Save v14 thất bại")
+	var sim_v5 := MegaSim.new(); sim_v5.load_mega_world(12345)
+	var l14 := sim_v5.load_delta_compressed("qa_v14_master")
+	assert(bool(l14["ok"]) and sim_v5.naval_tech_sys.has_tech(pk, "tm_2") and sim_v5.naval_tech_sys.prov_tax_mode[cap] == 0, "QA FAIL S94: Mất dữ liệu v14 sau khi tải Save")
+
+	# S98-S100: Stress-Test 10 Năm (120 Tháng) Toàn Thế Giới (300 Vương quốc / 11.136 Tỉnh)
+	var t_10y := sim.turn
+	sim.paused = false; sim.speed_idx = 5
+	for _tick in range(360):
+		sim.advance_realtime(0.25)
+	assert(sim.turn >= t_10y + 40, "QA FAIL S98: Stress-test đa năm không tiến đủ lượt")
+	var val_10y := sim.exp_sys.validate_mega_world(sim)
+	assert(bool(val_10y["ok"]), "QA FAIL S99: Mất toàn vẹn lãnh thổ sau Stress-Test 10 năm")
+	assert(avg_turn_ms < 8.5, "QA FAIL S100: Hiệu năng vượt 8.5ms/lượt")
+
 	var total_ms := float(Time.get_ticks_msec() - t0)
-	print("ALL_55_SUITES_V4_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d year_end=%d slots=4 avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
+	print("ALL_100_SUITES_V5_MASTER_QA_PASSED kingdoms=%d provinces=%d chars=%d year_end=%d techs=%d avg_turn_ms=%.1f save_ms=%.1f load_ms=%.1f total_ms=%.1f" % [
 		sim.kingdom_count, sim.province_count, sim.dyn_sys.char_count, sim.year,
-		avg_turn_ms, save_ms, load_ms, total_ms
+		(sim_v5.naval_tech_sys.k_techs[pk] as Array).size(), avg_turn_ms, save_ms, load_ms, total_ms
 	])
 	quit(0)

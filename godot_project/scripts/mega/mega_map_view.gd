@@ -901,7 +901,7 @@ func _draw() -> void:
 				draw_rect(sp_r, Color("#f87171"), false, 1.0 * inv_z)
 				draw_string(bfont, sp_r.position + Vector2(4.0 * inv_z, 10.5 * inv_z), "THIẾU LƯƠNG %dd" % s_days, HORIZONTAL_ALIGNMENT_LEFT, -1, int(clampf(round(9.5 * inv_z), 7, 26)), Color("#ffdede"))
 
-	# Điểm 4: Thanh Vây thành trực quan (% tiến độ + biểu tượng thành lũy ngay trên bản đồ!)
+	# Điểm 4 + v4.7 (#42): Thanh Vây thành + Khói lửa Công thành sống động ngay trên bản đồ!
 	var fort_ic: Texture2D = _icons.get("loc_fortress", null)
 	for pid in range(1, sim.province_count + 1):
 		if sim.prov_siege_pct[pid] > 0.5:
@@ -909,6 +909,12 @@ func _draw() -> void:
 			if vis.has_point(sp):
 				var pct := clampf(sim.prov_siege_pct[pid], 0.0, 100.0)
 				draw_set_transform(sp, 0.0, Vector2(inv_z, inv_z))
+				# Khói lửa công thành bốc lên nhẹ
+				for sm_i in range(4):
+					var sm_t := fmod(_time_acc * 0.7 + float(sm_i) * 0.25, 1.0)
+					var sm_p := Vector2(sin(_time_acc * 2.0 + float(sm_i) * 1.9) * 8.0, -4.0 - sm_t * 24.0)
+					draw_circle(sm_p, 4.5 + sm_t * 5.0, Color(0.18, 0.16, 0.15, (1.0 - sm_t) * 0.55))
+				draw_circle(Vector2(0, -2), 4.5 + sin(_time_acc * 9.0) * 1.2, Color(0.98, 0.45, 0.12, 0.85))
 				var sbw := 68.0
 				var sbh := 18.0
 				var sx := -sbw * 0.5
@@ -921,6 +927,34 @@ func _draw() -> void:
 				var s_txt := "Vây %.0f%%" % pct
 				draw_string(bfont, Vector2(sx + 20.0, sy + 13.0), s_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#ffffff"))
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# v4.7 (#42): Hào quang vàng dịu quanh Thủ đô người chơi + Hạm đội & Nổi loạn (#18, #26)
+	var pk_cap := int(sim.kingdoms[pk]["capital_idx"])
+	if pk_cap > 0 and pk_cap <= sim.province_count:
+		var cap_p := _prov_world_pos(pk_cap)
+		if vis.has_point(cap_p):
+			var aura_r := (26.0 + 4.0 * sin(_time_acc * 2.4)) * inv_z
+			draw_arc(cap_p, aura_r, 0.0, TAU, 28, Color(0.96, 0.82, 0.36, 0.45), 2.2 * inv_z, true)
+	if sim.naval_tech_sys:
+		for fl in sim.naval_tech_sys.fleets:
+			var fpid := int(fl["pid"])
+			var fp := _prov_world_pos(fpid)
+			if not vis.has_point(fp):
+				continue
+			var tot_s := int(fl["light"]) + int(fl["heavy"]) + int(fl["transport"])
+			if tot_s <= 0:
+				continue
+			var is_blk := int(fl.get("blockading_pid", -1)) == fpid
+			var f_r := Rect2(fp.x - 22.0 * inv_z, fp.y + 8.0 * inv_z, 44.0 * inv_z, 15.0 * inv_z)
+			draw_rect(f_r, Color("#7a1d1d") if is_blk else Color("#173654"), true)
+			draw_rect(f_r, Color("#f87171") if is_blk else Color("#7dd3fc"), false, 1.2 * inv_z)
+			draw_string(bfont, f_r.position + Vector2(4.0 * inv_z, 11.5 * inv_z), "⚓%d" % tot_s, HORIZONTAL_ALIGNMENT_LEFT, -1, int(clampf(round(10.5 * inv_z), 7, 26)), Color("#ffffff"))
+		for reb in sim.naval_tech_sys.active_rebellions:
+			var rpid := int(reb["pid"])
+			var rp := _prov_world_pos(rpid)
+			if vis.has_point(rp):
+				draw_circle(rp + Vector2(0, -14.0 * inv_z), 9.0 * inv_z, Color(0.75, 0.14, 0.14, 0.92))
+				draw_arc(rp + Vector2(0, -14.0 * inv_z), 9.0 * inv_z, 0, TAU, 16, Color("#fbbf24"), 1.6 * inv_z, true)
 
 	# Điểm 1: Thanh Kéo Co Giao Tranh trực tiếp trên bản đồ (AoH3 Live Battle Tug-of-War Bar!)
 	var sw_ic: Texture2D = _icons.get("res_military", null)

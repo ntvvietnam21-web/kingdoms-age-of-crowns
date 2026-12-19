@@ -1796,7 +1796,7 @@ func _open_card(mode: String) -> void:
 		if _card_history.size() > 10:
 			_card_history.remove_at(0)
 	_card_mode = mode
-	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER"] else (-640 if mode in ["LAWS", "AUDIENCE"] else -560)
+	left_card.offset_left = -720 if mode in ["MISSIONS", "LEGACY", "POLICIES", "OFFICER_ROSTER", "TECH"] else (-640 if mode in ["LAWS", "AUDIENCE"] else -560)
 	left_card.visible = true
 	left_card.modulate.a = 0.0
 	var tw := create_tween()
@@ -2382,7 +2382,7 @@ func _render_country_card(kid: int) -> void:
 			["Qua Đường", "ui_globe", Color("#1e2b3d"), func(): _toast(sim.diplo_action(pk, kid, "access"))],
 			["Tặng 100 Vàng", "res_gold", Color("#3b2f16"), func(): _toast(sim.diplo_action(pk, kid, "gift"))],
 			["Gián Điệp", "ui_search", Color("#2d1f3a"), func(): _toast(sim.diplo_action(pk, kid, "spy"))],
-			["Xem Tỉnh %s" % sim.get_province_name(_selected_pid), "mode_terrain", Color("#22202b"), func(): _open_card("PROVINCE")],
+			["Xem %s" % sim.get_province_name(_selected_pid if (_selected_pid > 0 and sim.prov_owner[_selected_pid] == kid) else int(k["capital_idx"])), "mode_terrain", Color("#22202b"), func(): _selected_pid = (_selected_pid if (_selected_pid > 0 and sim.prov_owner[_selected_pid] == kid) else int(k["capital_idx"])); _open_card("PROVINCE")],
 			["Nhảy Thủ Đô", "ui_capital", Color("#22202b"), func(): map_view.focus_on_province(int(k["capital_idx"]), 2.0)],
 		]
 		for act in actions:
@@ -2397,7 +2397,46 @@ func _render_country_card(kid: int) -> void:
 			_sbtn(b, act[2], Color(act[2]).lightened(0.18), Color("#7a653b"), Color("#f5ebd4"), 5)
 			b.pressed.connect(act[3])
 			grid.add_child(b)
-		# v3.8: Nếu là Đồng Minh và người chơi đang có chiến tranh -> Hiện nút Gọi Đồng Minh Tham Chiến!
+		# v3.8 + v4.2: Điểm Đánh giá Liên minh công khai, Kẻ thù truyền kiếp, Quốc hôn, Đe dọa & Mạng lưới Gián điệp!
+		if sim.grand_dip_sys:
+			var gds := sim.grand_dip_sys
+			var ev := gds.evaluate_alliance_acceptance(sim, pk, kid)
+			var spy_p := gds.get_spy_network(pk, kid)
+			var ai_p_str: String = String(NavalTechSocietySys.AI_PERSONALITY_NAMES[sim.naval_tech_sys.k_ai_personality[kid]]) if (sim.naval_tech_sys and kid < sim.naval_tech_sys.k_ai_personality.size()) else "Cân Bằng"
+			var dip_meta := Label.new()
+			dip_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dip_meta.text = "Liên minh: %s (%+d điểm) · Tin cậy: %.0f · Ân tình: %.0f · Gián điệp: %.0f%% · AI: %s" % [
+				"ĐỒNG Ý" if bool(ev["accept"]) else "TỪ CHỐI", int(ev["score"]),
+				gds.get_trust(pk, kid), gds.get_favors(pk, kid), spy_p, ai_p_str
+			]
+			dip_meta.tooltip_text = "CHI TIẾT ĐÁNH GIÁ LIÊN MINH:\n" + "\n".join(ev["reasons"])
+			dip_meta.mouse_filter = Control.MOUSE_FILTER_PASS
+			dip_meta.add_theme_font_size_override("font_size", 12)
+			dip_meta.add_theme_color_override("font_color", UI_TEXT_POS if bool(ev["accept"]) else Color("#fbbf24"))
+			card_body.add_child(dip_meta)
+
+			var adv_hb := HBoxContainer.new(); adv_hb.add_theme_constant_override("separation", 5); card_body.add_child(adv_hb)
+			var is_riv := kid in (gds.k_rivals.get(pk, []) as Array)
+			var b_riv := Button.new(); b_riv.text = "Hủy Địch" if is_riv else "Kẻ Thù"; b_riv.clip_text = true; b_riv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_sbtn(b_riv, Color("#4a1b1b"), Color("#6b2626"), Color("#f87171"), Color("#fff"), 4)
+			b_riv.pressed.connect(func(): _toast(String(gds.set_rival(sim, pk, kid)["msg"])); _refresh_card())
+			var b_mar := Button.new(); b_mar.text = "Quốc Hôn (100V)"; b_mar.clip_text = true; b_mar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_sbtn(b_mar, Color("#3a203b"), Color("#542d57"), Color("#e879f9"), Color("#fff"), 4)
+			b_mar.pressed.connect(func(): _toast(String(sim.naval_tech_sys.arrange_royal_marriage(sim, pk, kid)["msg"])); _refresh_card())
+			var b_thr := Button.new(); b_thr.text = "Đe Dọa (Đòi Đất)"; b_thr.clip_text = true; b_thr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_sbtn(b_thr, Color("#4a2d14"), Color("#6e431e"), Color("#fb923c"), Color("#fff"), 4)
+			b_thr.pressed.connect(func(): _toast(String(gds.threaten_war_for_province(sim, pk, kid)["msg"])); _refresh_card())
+			adv_hb.add_child(b_riv); adv_hb.add_child(b_mar); adv_hb.add_child(b_thr)
+
+			if spy_p >= 25.0:
+				var spy_hb := HBoxContainer.new(); spy_hb.add_theme_constant_override("separation", 4); card_body.add_child(spy_hb)
+				for sa in [["fabricate_claim", "Tạo Cớ (25%)"], ["fund_rebels", "Bơm Loạn (40%)"], ["steal_tech", "Trộm Tech (50%)"], ["assassinate_gen", "Ám Sát (65%)"]]:
+					var sb_c := Button.new(); sb_c.text = String(sa[1]); sb_c.clip_text = true; sb_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sb_c.add_theme_font_size_override("font_size", 11)
+					_sbtn(sb_c, Color("#261936"), Color("#3b2654"), Color("#c084fc"), Color("#f3e8ff"), 3)
+					var act_c: String = String(sa[0])
+					sb_c.pressed.connect(func(): _toast(String(gds.execute_covert_action(sim, pk, kid, act_c)["msg"])); _refresh_card())
+					spy_hb.add_child(sb_c)
+
 		var p_enemies := sim.get_war_enemies(pk)
 		var diplo_k := sim.get_diplo(pk, kid)
 		if String(diplo_k.get("status", "")) == "ALLIANCE" and not p_enemies.is_empty():
@@ -2465,6 +2504,35 @@ func _render_province_card(pid: int) -> void:
 		rec_b.pressed.connect(func(): _toast(String(sim.recruit_regiment(sim.player_kingdom_idx, pid, "inf", 1)["msg"])))
 		card_body.add_child(rec_b)
 
+		# v4.4–v4.6: Thuế Riêng Tỉnh (#34), Hải Cảng Đóng Tàu (#18), Tiêu Thổ (#24) & Cách Ly Dịch (#35)
+		if sim.naval_tech_sys:
+			var nts := sim.naval_tech_sys
+			var cur_pm := nts.prov_tax_mode[pid] if pid < nts.prov_tax_mode.size() else 1
+			var thb := HBoxContainer.new(); thb.add_theme_constant_override("separation", 4); card_body.add_child(thb)
+			for pm_spec in [[0, "Miễn Thuế"], [1, "Thuế Chuẩn"], [2, "Thuế Cao (+30%)"]]:
+				var pm_i := int(pm_spec[0])
+				var pmb := Button.new(); pmb.text = String(pm_spec[1]); pmb.clip_text = true; pmb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; pmb.add_theme_font_size_override("font_size", 11)
+				_sbtn(pmb, Color("#3f3112") if cur_pm == pm_i else Color("#181922"), Color("#574318"), UI_TEXT_GOLD if cur_pm == pm_i else UI_BORDER, UI_TEXT_PRIMARY, 3)
+				pmb.pressed.connect(func(): _toast(String(nts.set_province_tax_mode(sim, pid, pm_i)["msg"])); _refresh_card())
+				thb.add_child(pmb)
+			if sim.prov_coastal[pid] == 1:
+				var nb_hb := HBoxContainer.new(); nb_hb.add_theme_constant_override("separation", 4); card_body.add_child(nb_hb)
+				for sh in [["light", "⚓ Thuyền Nhẹ (70V)"], ["heavy", "⚓ Chiến Hạm (140V)"]]:
+					var sh_k: String = String(sh[0])
+					var shb := Button.new(); shb.text = String(sh[1]); shb.clip_text = true; shb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; shb.add_theme_font_size_override("font_size", 11)
+					_sbtn(shb, Color("#173654"), Color("#224f7a"), Color("#7dd3fc"), Color("#ffffff"), 4)
+					shb.pressed.connect(func(): _toast(String(nts.build_fleet_ship(sim, sim.player_kingdom_idx, pid, sh_k)["msg"])); _refresh_card())
+					nb_hb.add_child(shb)
+			var sc_b := Button.new(); sc_b.text = "🔥 Tiêu Thổ Kháng Chiến (Đốt kho lương 12 th)"; sc_b.clip_text = true; sc_b.add_theme_font_size_override("font_size", 11)
+			_sbtn(sc_b, Color("#4a1b1b"), Color("#6b2626"), Color("#f87171"), Color("#ffdede"), 4)
+			sc_b.pressed.connect(func(): _toast(String(nts.scorch_earth_province(sim, sim.player_kingdom_idx, pid)["msg"])); _refresh_card())
+			card_body.add_child(sc_b)
+			if nts.epidemic_provs.has(pid):
+				var qb := Button.new(); qb.text = "⚕ Ban Lệnh Cách Ly & Phát Thuốc (80 Vàng)"; qb.add_theme_font_size_override("font_size", 12)
+				_sbtn(qb, Color("#14422a"), Color("#1e613e"), UI_TEXT_POS, Color("#ffffff"), 5)
+				qb.pressed.connect(func(): _toast(String(nts.quarantine_epidemic(sim, sim.player_kingdom_idx, pid)["msg"])); _refresh_card())
+				card_body.add_child(qb)
+
 	var kb := Button.new(); kb.text = "Xem Quốc Gia %s →" % k["name"]; kb.icon = HeraldryGenerator.get_coat_of_arms(own, Color(k["color"]))
 	_sbtn(kb, Color("#3b2f16"), Color("#57441f"), Color("#d4ad54"), Color("#fff"), 7)
 	kb.pressed.connect(func(): open_kingdom_panel(own))
@@ -2496,13 +2564,41 @@ func _render_court_card() -> void:
 		bimg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; bimg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		bwrap.add_child(bimg); card_body.add_child(bwrap)
 
-	# 3 Trụ cột Đối nội: Chính danh · Tham nhũng · Quyền tự trị
+	# 3 Trụ cột Đối nội + v4.5: Nội chiến thực chiến, Âm mưu Triều đình & Đại Hội Diên Hồng!
 	var p3 := Label.new()
 	p3.text = "Chính danh: %.0f/100   ·   Tham nhũng: %.1f%%   ·   Quyền tự trị: %.1f%%" % [
 		ps.k_legitimacy[pk], ps.k_corruption[pk], ps.k_autonomy[pk]
 	]
 	p3.add_theme_font_size_override("font_size", 14)
 	p3.add_theme_color_override("font_color", Color("#ffe38a"))
+	if sim.naval_tech_sys:
+		var nts := sim.naval_tech_sys
+		var diet_b := Button.new(); diet_b.text = "🏛 Triệu Tập Đại Hội Diên Hồng (4 Phe Phái · 5 năm/lần)"; diet_b.clip_text = true; diet_b.add_theme_font_size_override("font_size", 12)
+		_sbtn(diet_b, Color("#3b2f16"), Color("#5c4820"), UI_TEXT_GOLD, Color("#fff7d6"), 6)
+		diet_b.pressed.connect(func(): _toast(String(nts.summon_royal_diet(sim, pk)["msg"])); _refresh_card())
+		card_body.add_child(diet_b)
+		for reb in nts.active_rebellions:
+			if int(reb["kid"]) != pk: continue
+			var rid := int(reb["id"])
+			var rl := Label.new(); rl.text = "🔥 NỔI LOẠN: %s (%d quân)" % [String(reb["leader_name"]), int(reb["strength"])]; rl.add_theme_color_override("font_color", UI_TEXT_NEG); card_body.add_child(rl)
+			var rhb := HBoxContainer.new(); rhb.add_theme_constant_override("separation", 4); card_body.add_child(rhb)
+			for rm in [["suppress", "Dẹp Loạn (70V)"], ["negotiate", "Miễn Thuế"], ["pacify", "Chiêu An (110V)"]]:
+				var rb_m := Button.new(); rb_m.text = String(rm[1]); rb_m.clip_text = true; rb_m.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rb_m.add_theme_font_size_override("font_size", 11)
+				_sbtn(rb_m, Color("#4a1b1b"), Color("#6b2626"), UI_TEXT_GOLD, Color("#fff"), 3)
+				var rm_k: String = String(rm[0])
+				rb_m.pressed.connect(func(): _toast(String(nts.handle_rebellion(sim, rid, rm_k)["msg"])); _refresh_card())
+				rhb.add_child(rb_m)
+		for pl in nts.active_plots:
+			if int(pl["kid"]) != pk: continue
+			var pl_id := int(pl["id"])
+			var pl_l := Label.new(); pl_l.text = "🗡 ÂM MƯU: %s" % String(pl["desc"]); pl_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; pl_l.add_theme_color_override("font_color", Color("#fbbf24")); card_body.add_child(pl_l)
+			var phb := HBoxContainer.new(); phb.add_theme_constant_override("separation", 4); card_body.add_child(phb)
+			for pm_a in [["imprison", "Bắt Giam"], ["seize", "Tịch Thu (+180V)"], ["pardon", "Ân Xá"]]:
+				var pb_a := Button.new(); pb_a.text = String(pm_a[1]); pb_a.clip_text = true; pb_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL; pb_a.add_theme_font_size_override("font_size", 11)
+				_sbtn(pb_a, Color("#2b1e36"), Color("#422d54"), Color("#c084fc"), Color("#fff"), 3)
+				var pm_k: String = String(pm_a[0])
+				pb_a.pressed.connect(func(): _toast(String(nts.resolve_court_plot(sim, pl_id, pm_k)["msg"])); _refresh_card())
+				phb.add_child(pb_a)
 	card_body.add_child(p3)
 
 	# 4 Phe phái Quyền lực
@@ -2585,6 +2681,35 @@ func _render_budget_card() -> void:
 		_sbtn(b_rep, Color("#1f4232"), Color("#2c5e48"), Color("#78c49a"))
 		b_rep.pressed.connect(func(): _toast(String(es.repay_loan(sim, pk, 300)["msg"])))
 		dhb.add_child(b_loan); dhb.add_child(b_rep)
+		# v4.3–v4.6: Cân bằng Quốc gia (Quá tải · Kiệt quệ · Liên minh · Phá sản · Chợ Đen)
+		if sim.grand_dip_sys:
+			var gds := sim.grand_dip_sys
+			var oe_p := gds.get_overextension_pct(sim, pk)
+			var we_p := gds.k_war_exhaustion[pk] if pk < gds.k_war_exhaustion.size() else 0.0
+			var al_c := gds.get_alliance_count(sim, pk)
+			var al_m := gds.get_max_alliances(sim, pk)
+			var bal_l := Label.new()
+			bal_l.text = "Quá tải Hành chính: %.0f%% (%d/%d tỉnh) · Kiệt quệ Chiến tranh: %.0f%% · Liên minh: %d/%d" % [
+				oe_p, sim.k_prov_count[pk], gds.get_admin_capacity(sim, pk), we_p, al_c, al_m
+			]
+			bal_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			bal_l.add_theme_font_size_override("font_size", 12)
+			bal_l.add_theme_color_override("font_color", UI_TEXT_NEG if (oe_p > 20.0 or we_p > 35.0) else UI_TEXT_GOLD)
+			card_body.add_child(bal_l)
+			var bm_hb := HBoxContainer.new(); bm_hb.add_theme_constant_override("separation", 5); card_body.add_child(bm_hb)
+			if sim.naval_tech_sys:
+				var b_bm1 := Button.new(); b_bm1.text = "Chợ Đen: +260 Lương (115V)"; b_bm1.clip_text = true; b_bm1.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_bm1.add_theme_font_size_override("font_size", 11)
+				_sbtn(b_bm1, Color("#291e2b"), Color("#3f2e42"), Color("#c084fc"), Color("#fff"), 3)
+				b_bm1.pressed.connect(func(): _toast(String(sim.naval_tech_sys.buy_black_market(sim, pk, "food")["msg"])); _refresh_card())
+				var b_bm2 := Button.new(); b_bm2.text = "Chợ Đen: +70 Sắt (115V)"; b_bm2.clip_text = true; b_bm2.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_bm2.add_theme_font_size_override("font_size", 11)
+				_sbtn(b_bm2, Color("#291e2b"), Color("#3f2e42"), Color("#c084fc"), Color("#fff"), 3)
+				b_bm2.pressed.connect(func(): _toast(String(sim.naval_tech_sys.buy_black_market(sim, pk, "iron")["msg"])); _refresh_card())
+				bm_hb.add_child(b_bm1); bm_hb.add_child(b_bm2)
+			if es.k_debt[pk] > 0:
+				var b_bk := Button.new(); b_bk.text = "⚠ Tuyên Bố Phá Sản (Xóa sạch nợ, -35% Sĩ khí 24 tháng)"; b_bk.clip_text = true; b_bk.add_theme_font_size_override("font_size", 11)
+				_sbtn(b_bk, Color("#5c1919"), Color("#822222"), Color("#f87171"), Color("#ffdede"), 4)
+				b_bk.pressed.connect(func(): _toast(String(gds.declare_bankruptcy(sim, pk)["msg"])); _refresh_card())
+				card_body.add_child(b_bk)
 
 		# Thị trường 6 Hàng hóa chiến lược & Giá cung-cầu
 		var gh := Label.new(); gh.text = "THỊ TRƯỜNG HÀNG HÓA & GIÁ CUNG–CẦU"; _title(gh, 15, Color("#f2d06b")); card_body.add_child(gh)
@@ -2729,7 +2854,45 @@ func _render_recruit_card() -> void:
 				var a_id2 := aid
 				gb.pressed.connect(func(): _show_royal_guard_modal(a_id2))
 				avb.add_child(gb)
+			# v4.4: Luyện quân (★ Cựu Binh), Tách Đôi & Hợp Nhất Quân (#21–#23)
+			if sim.naval_tech_sys:
+				var nts := sim.naval_tech_sys
+				var ohb := HBoxContainer.new(); ohb.add_theme_constant_override("separation", 4); avb.add_child(ohb)
+				var vet_s := float(a.get("veterancy", 0.0))
+				var is_dr := bool(a.get("drilling", false))
+				var b_dr := Button.new(); b_dr.text = ("★%.1f Tắt Luyện" % vet_s) if is_dr else ("★%.1f Luyện Quân" % vet_s); b_dr.clip_text = true; b_dr.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_dr.add_theme_font_size_override("font_size", 11)
+				_sbtn(b_dr, Color("#1f4232") if is_dr else Color("#1c1e29"), Color("#2c5e48"), UI_TEXT_POS if is_dr else UI_BORDER, Color("#fff"), 2)
+				var aid_d := aid
+				b_dr.pressed.connect(func(): _toast(String(nts.toggle_army_drill(sim, aid_d)["msg"])); _refresh_card())
+				var b_sp := Button.new(); b_sp.text = "Tách Đôi"; b_sp.clip_text = true; b_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_sp.add_theme_font_size_override("font_size", 11)
+				_sbtn(b_sp, Color("#1c2433"), Color("#2a374f"), Color("#78a8d9"), Color("#fff"), 2)
+				b_sp.pressed.connect(func(): _toast(String(nts.split_army(sim, aid_d)["msg"])); _refresh_card())
+				var b_mg := Button.new(); b_mg.text = "Hợp Nhất"; b_mg.clip_text = true; b_mg.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_mg.add_theme_font_size_override("font_size", 11)
+				_sbtn(b_mg, Color("#1c2433"), Color("#2a374f"), Color("#78a8d9"), Color("#fff"), 2)
+				var apid_m := int(a["pid"])
+				b_mg.pressed.connect(func(): _toast(String(nts.merge_armies_at_province(sim, pk, apid_m)["msg"])); _refresh_card())
+				ohb.add_child(b_dr); ohb.add_child(b_sp); ohb.add_child(b_mg)
 			card_body.add_child(ap)
+
+	# v4.3: 3 ĐOÀN LÍNH ĐÁNH THUÊ CỨU QUỐC (#15) & ĐÒI TIỀN CHUỘC TƯỚNG (#25)
+	if sim.grand_dip_sys:
+		var mh_m := Label.new(); mh_m.text = "LÍNH ĐÁNH THUÊ CỨU QUỐC (Xuất trận ngay, không tốn Nhân lực)"; _title(mh_m, 13, UI_TEXT_GOLD); card_body.add_child(mh_m)
+		for mc in GrandDiplomacyBalanceSys.MERC_COMPANIES:
+			var mid_s: String = String(mc["id"])
+			var mb := Button.new(); mb.text = "⚔ %s (%dV) — %s" % [String(mc["name"]), int(mc["cost"]), String(mc["desc"])]
+			mb.clip_text = true; mb.add_theme_font_size_override("font_size", 11)
+			_sbtn(mb, Color("#332214"), Color("#4d331e"), Color("#fb923c"), Color("#fff3e0"), 4)
+			mb.pressed.connect(func(): _toast(String(sim.grand_dip_sys.hire_mercenary(sim, pk, mid_s)["msg"])); _refresh_card())
+			card_body.add_child(mb)
+	if sim.naval_tech_sys:
+		for cg in sim.naval_tech_sys.captured_generals:
+			if int(cg["captor_k"]) == pk:
+				var cgid := int(cg["id"])
+				var rb_c := Button.new(); rb_c.text = "💰 Đòi %d Vàng tiền chuộc Tướng %s!" % [int(cg["ransom"]), String(cg["name"])]
+				rb_c.clip_text = true; rb_c.add_theme_font_size_override("font_size", 12)
+				_sbtn(rb_c, Color("#3b2f16"), Color("#5c4820"), UI_TEXT_GOLD, Color("#fff"), 5)
+				rb_c.pressed.connect(func(): _toast(String(sim.naval_tech_sys.ransom_captured_general(sim, cgid)["msg"])); _refresh_card())
+				card_body.add_child(rb_c)
 
 func _render_tech_card() -> void:
 	var pk := sim.player_kingdom_idx
@@ -2744,6 +2907,31 @@ func _render_tech_card() -> void:
 	_sbtn(up_b, Color("#3b2f16"), Color("#5c4820"), Color("#f2d06b"), Color("#fff"), 8)
 	up_b.pressed.connect(func(): _toast(String(sim.upgrade_technology(pk)["msg"])))
 	card_body.add_child(up_b)
+
+	# v4.7: CÂY CÔNG NGHỆ 3 NHÁNH (18 MỤC) & CHẾ ĐỘ QUAN SÁT OBSERVER MODE (#37, #39)
+	if sim.naval_tech_sys:
+		var nts := sim.naval_tech_sys
+		var age_lbl: String = String(NavalTechSocietySys.AGE_NAMES[nts.get_current_age_index(pk)])
+		var obs_b := Button.new()
+		obs_b.text = "👁 Chế Độ Quan Sát Thế Giới (Observer 5x): %s" % ("ĐANG BẬT" if sim.observer_mode else "TẮT")
+		obs_b.clip_text = true; obs_b.add_theme_font_size_override("font_size", 12)
+		_sbtn(obs_b, Color("#1f4232") if sim.observer_mode else Color("#1c2433"), Color("#2c5e48"), Color("#7dd3fc"), Color("#fff"), 5)
+		obs_b.pressed.connect(func(): sim.observer_mode = not sim.observer_mode; _toast("Chế độ Quan sát: %s" % ("BẬT" if sim.observer_mode else "TẮT")); _refresh_card())
+		card_body.add_child(obs_b)
+		var th_18 := Label.new(); th_18.text = "CÂY CÔNG NGHỆ 3 NHÁNH (18 MỤC) · %s · Tầm tiếp tế: %d chặng" % [age_lbl.to_upper(), nts.get_supply_range(pk)]
+		_title(th_18, 13, UI_TEXT_GOLD); card_body.add_child(th_18)
+		var tgrid := GridContainer.new(); tgrid.columns = 3; tgrid.add_theme_constant_override("h_separation", 5); tgrid.add_theme_constant_override("v_separation", 4); card_body.add_child(tgrid)
+		for td in NavalTechSocietySys.TECH_TREE_18:
+			var tid_s: String = String(td["id"])
+			var owned_t := nts.has_tech(pk, tid_s)
+			var tb18 := Button.new()
+			tb18.text = "%s %s (%d)" % ["✓" if owned_t else "○", String(td["title"]), int(td["cost"])]
+			tb18.tooltip_text = "[%s · Tầng %d]\n%s" % [String(td["branch"]), int(td["tier"]), String(td["desc"])]
+			tb18.clip_text = true; tb18.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tb18.add_theme_font_size_override("font_size", 11)
+			tb18.disabled = owned_t
+			_sbtn(tb18, Color("#143020") if owned_t else Color("#181922"), Color("#292b3b"), UI_TEXT_POS if owned_t else UI_BORDER, UI_TEXT_POS if owned_t else UI_TEXT_PRIMARY, 3)
+			tb18.pressed.connect(func(): _toast(String(nts.unlock_tech_node(sim, pk, tid_s)["msg"])); _refresh_card())
+			tgrid.add_child(tb18)
 
 	if sim.exp_sys:
 		var es := sim.exp_sys
